@@ -413,6 +413,12 @@ export const zhMessages: Record<string, string> = {
   'Deterministic demo snapshot': '确定性演示快照',
   'The Python analytics service could not be reached. Confirm the backend deployment and CORS configuration, then try again.':
     '无法连接 Python 分析服务。请确认后端部署和 CORS 配置后重试。',
+  'Market data is temporarily unavailable. Please try again.':
+    '行情数据暂时不可用，请稍后重试。',
+  'Market data returned too many incomplete histories. Please try again.':
+    '行情数据源返回了多项不完整历史数据，请稍后重试。',
+  'Market data returned inconsistent adjusted closing prices. Please try again.':
+    '行情数据源返回的复权价格口径不一致，请稍后重试。',
   'The optimization service could not be reached.': '无法连接组合优化服务。',
   'The Python backtest service could not be reached.':
     '无法连接 Python 回测服务。',
@@ -439,6 +445,26 @@ export function translate(
     locale === 'zh' ? (lookup.get(normalized.toLowerCase()) ?? text) : text;
   if (locale === 'zh' && message === text) {
     message = text
+      .replace(
+        /^Market data is temporarily unavailable for ([A-Z0-9][A-Z0-9.-]{0,14})\. Please try again\.$/,
+        '$1 的行情数据暂时不可用，请稍后重试。',
+      )
+      .replace(
+        /^Market data could not confirm price history for ([A-Z0-9][A-Z0-9.-]{0,14})\. Please try again\.$/,
+        '暂时无法确认 $1 的历史价格，请稍后重试。',
+      )
+      .replace(
+        /^Market data returned an empty response for ([A-Z0-9][A-Z0-9.-]{0,14})\. Please try again\.$/,
+        '行情数据源未返回 $1 的数据，请稍后重试。',
+      )
+      .replace(
+        /^Market data returned an incomplete history for ([A-Z0-9][A-Z0-9.-]{0,14})\. Please try again\.$/,
+        '行情数据源返回的 $1 历史数据不完整，请稍后重试。',
+      )
+      .replace(
+        /^No usable price history for: ([A-Z0-9][A-Z0-9.-]{0,14}(?:, [A-Z0-9][A-Z0-9.-]{0,14})*)$/,
+        '以下代码暂无可用的历史价格：$1',
+      )
       .replace(
         /^([A-Z0-9.^=-]+) technology exposure assumption$/,
         '$1 科技暴露假设',

@@ -54,6 +54,48 @@ test('unknown server messages, tickers, financial numbers, and English remain un
     assert.equal(translate('en', key), key);
 });
 
+test('provider errors distinguish temporary unavailability from unavailable history', () => {
+  const unavailable = 'Market data is temporarily unavailable. Please try again.';
+  const noHistory = 'No usable price history for: AAPL, SPY, BRK-B, 0700.HK';
+  assert.equal(translate('zh', unavailable), '行情数据暂时不可用，请稍后重试。');
+  assert.equal(
+    translate('zh', noHistory),
+    '以下代码暂无可用的历史价格：AAPL, SPY, BRK-B, 0700.HK',
+  );
+  assert.equal(translate('en', unavailable), unavailable);
+  assert.equal(translate('en', noHistory), noHistory);
+  for (const unknown of [
+    'No usable price history for: SPY; upstream status unknown',
+    'No usable price history for: ',
+    'No usable price history for: unexpected server prose',
+    'Market data is temporarily unavailable for any reason. Please try again.',
+    'Market data returned an empty response for SPY. Check provider logs.',
+  ]) {
+    assert.equal(translate('zh', unknown), unknown);
+  }
+});
+
+test('known provider recovery failures retain ticker identity and retry guidance', () => {
+  const messages = [
+    ['Market data is temporarily unavailable for SPY. Please try again.',
+      'SPY 的行情数据暂时不可用，请稍后重试。'],
+    ['Market data could not confirm price history for BRK-B. Please try again.',
+      '暂时无法确认 BRK-B 的历史价格，请稍后重试。'],
+    ['Market data returned an empty response for 0700.HK. Please try again.',
+      '行情数据源未返回 0700.HK 的数据，请稍后重试。'],
+    ['Market data returned an incomplete history for AAPL. Please try again.',
+      '行情数据源返回的 AAPL 历史数据不完整，请稍后重试。'],
+    ['Market data returned too many incomplete histories. Please try again.',
+      '行情数据源返回了多项不完整历史数据，请稍后重试。'],
+    ['Market data returned inconsistent adjusted closing prices. Please try again.',
+      '行情数据源返回的复权价格口径不一致，请稍后重试。'],
+  ];
+  for (const [english, chinese] of messages) {
+    assert.equal(translate('zh', english), chinese);
+    assert.equal(translate('en', english), english);
+  }
+});
+
 test('every literal UI translation call has a Chinese catalog entry', () => {
   const keys = new Set(Object.keys(zhMessages).map((key) => key.toLowerCase()));
   const missing = [];

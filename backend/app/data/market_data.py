@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 from pandas.api.types import is_bool_dtype, is_complex_dtype, is_numeric_dtype
+from yfinance.exceptions import YFPricesMissingError
 
 from app.data.provenance import AssetCoverage, MarketDataProvenance
 
@@ -88,36 +89,8 @@ class YahooFinanceProvider(MarketDataProvider):
                 self._cache.move_to_end(key)
                 return self._copy_history(cached[1], cache_hit=True)
 
-        try:
-            raw = yf.download(
-                normalized,
-                start=start.date().isoformat(),
-                end=end.date().isoformat(),
-                auto_adjust=False,
-                progress=False,
-                threads=True,
-                group_by="column",
-            )
-        except Exception as exc:  # yfinance exposes several transport exceptions
-            raise MarketDataUnavailableError(
-                "Market data is temporarily unavailable. Please try again."
-            ) from exc
-
+        prices, has_adjusted_close = self._download_prices(normalized, start, end)
         fetched_at = datetime.now(UTC)
-
-        if raw is None or raw.empty:
-            raise InvalidTickerError(normalized)
-
-        if isinstance(raw.columns, pd.MultiIndex):
-            has_adjusted_close = "Adj Close" in raw.columns.get_level_values(0)
-        else:
-            has_adjusted_close = "Adj Close" in raw.columns
-        prices = self._extract_adjusted_close(raw, normalized)
-        missing = [ticker for ticker in normalized if ticker not in prices.columns]
-        empty = [ticker for ticker in prices.columns if prices[ticker].dropna().empty]
-        invalid = sorted(set(missing + empty))
-        if invalid:
-            raise InvalidTickerError(invalid)
 
         prices = prices[normalized]
         self._validate_observed_prices(prices)
@@ -202,6 +175,123 @@ class YahooFinanceProvider(MarketDataProvider):
             while len(self._cache) > self.max_cache_entries:
                 self._cache.popitem(last=False)
         return self._copy_history(result)
+
+    def _download_prices(
+        self, tickers: list[str], start: datetime, end: datetime
+    ) -> tuple[pd.DataFrame, bool]:
+        """Recover incomplete batch downloads without guessing ticker validity.
+
+        yfinance.download catches ticker-level exceptions and returns empty/NaN
+        columns even for timeouts and rate limits. Retry only missing symbols
+        through history(raise_errors=True), which preserves the failure cause.
+        Successful batches retain the existing price selection and alignment.
+        """
+
+        date_range = {
+            "start": start.date().isoformat(),
+            "end": end.date().isoformat(),
+        }
+        try:
+            raw = yf.download(
+                tickers,
+                **date_range,
+                auto_adjust=False,
+                progress=False,
+                threads=True,
+                group_by="column",
+                timeout=10,
+            )
+        except Exception as exc:  # yfinance exposes several transport exceptions
+            raise MarketDataUnavailableError(
+                "Market data is temporarily unavailable. Please try again."
+            ) from exc
+
+        if raw is None or raw.empty:
+            prices = pd.DataFrame()
+            adjusted: bool | None = None
+        else:
+            prices = self._extract_adjusted_close(raw, tickers)
+            adjusted = self._has_adjusted_close(raw)
+        missing = [
+            ticker
+            for ticker in tickers
+            if ticker not in prices.columns or prices[ticker].dropna().empty
+        ]
+        if not missing:
+            return prices, bool(adjusted)
+        # Bound extra upstream work, including a wholly unavailable large batch.
+        # A failure never creates a cache entry or a synthetic replacement.
+        if len(missing) > 5:
+            raise MarketDataUnavailableError(
+                "Market data returned too many incomplete histories. Please try again."
+            )
+        remaining = prices.drop(columns=missing, errors="ignore")
+        recovered = []
+        if len(remaining.columns):
+            remaining.index = self._validated_trading_dates(remaining.index)
+            recovered.append(remaining)
+        else:
+            adjusted = None
+
+        for ticker in missing:
+            try:
+                raw_retry = yf.Ticker(ticker).history(
+                    **date_range,
+                    period=None,
+                    auto_adjust=False,
+                    actions=False,
+                    timeout=10,
+                    raise_errors=True,
+                )
+            except YFPricesMissingError as exc:
+                # This exception also wraps malformed responses/HTTP failures.
+                # Only Yahoo's explicit no-data response supports a no-history
+                # result. Missing timezone metadata alone is ambiguous too.
+                detail = exc.debug_info.lower()
+                if 'yahoo error = "' in detail and (
+                    "no data found" in detail or "symbol not found" in detail
+                ):
+                    raise InvalidTickerError([ticker]) from exc
+                raise MarketDataUnavailableError(
+                    f"Market data could not confirm price history for {ticker}. "
+                    "Please try again."
+                ) from exc
+            except Exception as exc:
+                raise MarketDataUnavailableError(
+                    f"Market data is temporarily unavailable for {ticker}. "
+                    "Please try again."
+                ) from exc
+
+            if raw_retry is None or raw_retry.empty:
+                raise MarketDataUnavailableError(
+                    f"Market data returned an empty response for {ticker}. "
+                    "Please try again."
+                )
+            retry_prices = self._extract_adjusted_close(raw_retry, [ticker])
+            if ticker not in retry_prices or retry_prices[ticker].dropna().empty:
+                raise MarketDataUnavailableError(
+                    f"Market data returned an incomplete history for {ticker}. "
+                    "Please try again."
+                )
+            retry_adjusted = self._has_adjusted_close(raw_retry)
+            if adjusted is not None and adjusted != retry_adjusted:
+                raise MarketDataUnavailableError(
+                    "Market data returned inconsistent adjusted closing prices. "
+                    "Please try again."
+                )
+            adjusted = retry_adjusted
+            retry_prices.index = self._validated_trading_dates(retry_prices.index)
+            recovered.append(retry_prices)
+        return pd.concat(recovered, axis=1), bool(adjusted)
+
+    @staticmethod
+    def _has_adjusted_close(raw: pd.DataFrame) -> bool:
+        fields = (
+            raw.columns.get_level_values(0)
+            if isinstance(raw.columns, pd.MultiIndex)
+            else raw.columns
+        )
+        return "Adj Close" in fields
 
     def _evict_expired(self, now: datetime) -> None:
         """Release expired snapshots on access; caller must hold self._lock.
