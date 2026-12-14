@@ -153,7 +153,7 @@ export type PortfolioAnalysis = {
   };
   correlation: {
     tickers: string[];
-    matrix: number[][];
+    matrix: (number | null)[][];
     highest_correlations: CorrelationPair[];
   };
   risk_contributions: RiskContributionItem[];
@@ -175,6 +175,12 @@ export type PortfolioAnalysis = {
     requested_lookback_years: number;
     warnings: string[];
     provenance?: MarketDataProvenance | null;
+    /** Browser observation of this request. Never persisted with saved results. */
+    requestTiming?: {
+      requestMs: number;
+      marketMs?: number;
+      analyticsMs?: number;
+    };
   };
 };
 
@@ -182,6 +188,8 @@ export type MarketDataProvenance = {
   data_type: 'historical' | 'synthetic';
   fetched_at: string;
   cache_hit: boolean;
+  cached_tickers?: string[] | null;
+  fetched_tickers?: string[] | null;
   cache_ttl_seconds: number;
   price_basis: 'adjusted_close' | 'unadjusted_close';
   price_start_date: string;

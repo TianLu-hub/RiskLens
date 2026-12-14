@@ -18,24 +18,30 @@ export function provenanceView(quality: DataQuality, demo = false) {
   const synthetic = demo || quality.provenance?.data_type === 'synthetic';
   // A bundled demo never acquires a network-fetch time or a cache badge.
   const metadata = synthetic ? null : quality.provenance;
+  const partial = Boolean(
+    metadata?.cached_tickers?.length && metadata.fetched_tickers?.length,
+  );
   return {
     synthetic,
     metadata,
     fetchedAt: fetchedAtUtc(metadata?.fetched_at),
     asOf: metadata?.price_end_date ?? quality.end_date,
+    timing: synthetic ? undefined : quality.requestTiming,
     cache: synthetic
       ? 'not-applicable'
       : metadata == null
         ? 'unknown'
-        : metadata.cache_hit
-          ? 'hit'
-          : 'miss',
+        : partial
+          ? 'partial'
+          : metadata.cache_hit
+            ? 'hit'
+            : 'miss',
     hasGaps:
       metadata == null
         ? null
         : metadata.dropped_price_rows > 0 ||
           metadata.assets.some((asset) => asset.missing_prices > 0),
-  };
+  } as const;
 }
 
 /** Stable bilingual copy; data, counts and dates are never translated or invented. */
@@ -47,13 +53,22 @@ export const provenanceCopy = {
     asOf: 'Prices through',
     demoAsOf: 'Demo sample through',
     fetched: 'Fetched from provider',
+    oldest: 'Earliest fetch in sample',
     sample: 'Actual return sample',
     observations: 'daily returns',
     requested: 'Requested lookback',
     years: 'years',
     cache: 'Backend cache',
     hit: 'Cache hit',
-    miss: 'Fetched for this request',
+    partial: 'Partial cache hit',
+    reused: 'Reused',
+    downloaded: 'Fetched',
+    request: 'Total request',
+    market: 'Market data',
+    analytics: 'Analysis',
+    timingNote:
+      'Total includes browser and network time. Market data includes cache lookups, alignment and any benchmark fetch.',
+    miss: 'Fetched at analysis time',
     unknown: 'Not reported by backend',
     na: 'Not applicable',
     ttl: 'Cache TTL',
@@ -105,13 +120,22 @@ export const provenanceCopy = {
     asOf: '行情截至（对齐后）',
     demoAsOf: '演示样本截至',
     fetched: '从数据源获取时间',
+    oldest: '样本中最早获取时间',
     sample: '实际收益样本',
     observations: '条日收益',
     requested: '请求回看区间',
     years: '年',
     cache: '后端缓存',
     hit: '命中缓存',
-    miss: '本次请求获取',
+    partial: '部分命中缓存',
+    reused: '复用行情',
+    downloaded: '分析时获取',
+    request: '请求总耗时',
+    market: '行情处理',
+    analytics: '分析计算',
+    timingNote:
+      '总耗时包含浏览器和网络时间。行情处理包括缓存查询、交易日对齐和可能的基准行情获取。',
+    miss: '分析时获取',
     unknown: '后端未提供',
     na: '不适用',
     ttl: '缓存有效期',

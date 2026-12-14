@@ -37,7 +37,9 @@ class CorrelationPair(BaseModel):
 
 class CorrelationResult(BaseModel):
     tickers: list[str]
-    matrix: list[list[float]]
+    matrix: list[list[float | None]] = Field(
+        description="Pearson correlations in ticker order. Null indicates an undefined coefficient."
+    )
     highest_correlations: list[CorrelationPair]
 
 

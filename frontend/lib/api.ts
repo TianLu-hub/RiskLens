@@ -20,7 +20,7 @@ const CONFIGURED_API_BASE_URL = process.env.NEXT_PUBLIC_API_URL?.replace(
   '',
 );
 
-function getApiBaseUrl(): string {
+export function getApiBaseUrl(): string {
   if (CONFIGURED_API_BASE_URL) return CONFIGURED_API_BASE_URL;
 
   if (
@@ -89,6 +89,26 @@ function requestError(
   return new ApiError(detail?.message || fallback, status, detail?.code);
 }
 
+// Read only the two server measurements we own. Proxies may append their own
+// metrics or omit this header. The browser duration remains useful either way.
+function requestTiming(response: Response, started: number) {
+  const timing: NonNullable<
+    PortfolioAnalysis['data_quality']['requestTiming']
+  > = { requestMs: performance.now() - started };
+  const header = response.headers.get('Server-Timing');
+  for (const entry of header?.split(',') ?? []) {
+    const match = /^(market|analytics)\s*;\s*dur=(\d+(?:\.\d+)?)$/i.exec(
+      entry.trim(),
+    );
+    if (!match) continue;
+    const duration = Number(match[2]);
+    if (!Number.isFinite(duration)) continue;
+    if (match[1].toLowerCase() === 'market') timing.marketMs = duration;
+    else timing.analyticsMs = duration;
+  }
+  return timing;
+}
+
 async function postJson<Result>(
   path: string,
   payload: unknown,
@@ -97,6 +117,7 @@ async function postJson<Result>(
   networkMessage: string,
 ): Promise<Result> {
   const url = getApiBaseUrl() + path;
+  const started = performance.now();
   let response: Response;
   try {
     response = await fetch(url, {
@@ -120,7 +141,24 @@ async function postJson<Result>(
     signal?.throwIfAborted();
     throw requestError(response.status, body?.detail, label);
   }
-  return response.json() as Promise<Result>;
+  const result: Result = await response.json();
+  signal?.throwIfAborted();
+  if (
+    result &&
+    typeof result === 'object' &&
+    'data_quality' in result &&
+    result.data_quality &&
+    typeof result.data_quality === 'object'
+  ) {
+    return {
+      ...result,
+      data_quality: {
+        ...result.data_quality,
+        requestTiming: requestTiming(response, started),
+      },
+    };
+  }
+  return result;
 }
 
 export function analyzePortfolio(

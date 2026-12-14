@@ -20,6 +20,7 @@ export function CorrelationHeatmap({
 }) {
   const { t } = useLanguage();
   const { tickers, matrix, highest_correlations: pairs } = analysis.correlation;
+  const hasUndefined = matrix.some((row) => row.includes(null));
   return (
     <Card id="correlation" className="rounded-sm bg-card ring-border">
       <CardHeader className="flex-row items-center justify-between border-b border-border py-3">
@@ -37,22 +38,27 @@ export function CorrelationHeatmap({
             className="w-full table-auto whitespace-nowrap border-separate border-spacing-1 text-center font-mono text-[12px]"
             aria-label={t('Asset correlation matrix')}
           >
+            {hasUndefined && (
+              <caption className="caption-bottom whitespace-normal pt-2 text-left font-sans text-muted-foreground">
+                {t(
+                  'N/A means correlation is undefined because an asset’s daily returns were constant.',
+                )}
+              </caption>
+            )}
             <thead>
               <tr>
                 <th className="pb-1 text-right font-sans text-[11px] font-medium text-muted-foreground">
                   {t('ASSET')}
                 </th>
-                <>
-                  {tickers.map((ticker) => (
-                    <th
-                      key={ticker}
-                      scope="col"
-                      className="min-w-12 px-1 pb-1 font-medium text-muted-foreground"
-                    >
-                      {ticker}
-                    </th>
-                  ))}
-                </>
+                {tickers.map((ticker) => (
+                  <th
+                    key={ticker}
+                    scope="col"
+                    className="min-w-12 px-1 pb-1 font-medium text-muted-foreground"
+                  >
+                    {ticker}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -64,16 +70,24 @@ export function CorrelationHeatmap({
                   >
                     {rowTicker}
                   </th>
-                  {matrix[row].map((value, column) => (
-                    <td
-                      key={`${row}-${column}`}
-                      className="h-9 border border-white/5 tabular-nums text-foreground"
-                      style={{ backgroundColor: cellColor(value) }}
-                      title={`${rowTicker} / ${tickers[column]}: ${value.toFixed(3)}`}
-                    >
-                      {value.toFixed(2)}
-                    </td>
-                  ))}
+                  {matrix[row].map((value, column) => {
+                    const label = `${rowTicker} / ${tickers[column]}: ${value?.toFixed(3) ?? t('Unavailable')}`;
+                    return (
+                      <td
+                        key={tickers[column]}
+                        className="h-9 border border-white/5 tabular-nums text-foreground"
+                        style={
+                          value === null
+                            ? undefined
+                            : { backgroundColor: cellColor(value) }
+                        }
+                        aria-label={label}
+                        title={label}
+                      >
+                        {value?.toFixed(2) ?? 'N/A'}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -84,6 +98,11 @@ export function CorrelationHeatmap({
             {t('Strongest pairs')}
           </p>
           <div className="space-y-1.5">
+            {pairs.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                {t('No pairs to rank')}
+              </p>
+            )}
             {pairs.slice(0, 4).map((pair) => (
               <div
                 key={`${pair.asset_1}-${pair.asset_2}`}

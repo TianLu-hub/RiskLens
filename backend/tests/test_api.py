@@ -99,6 +99,42 @@ def test_analyze_portfolio_response() -> None:
     assert len(payload["factor_exposure"]["rolling_beta"]) == 460
 
 
+def test_analysis_distinguishes_undefined_correlations_from_zero(monkeypatch):
+    class FlatAssetProvider(MarketDataProvider):
+        def get_adjusted_prices(self, tickers, start, end):
+            # The four combinations of two distinct returns are equally common.
+            prices = pd.DataFrame(
+                {
+                    "SPY": np.cumprod([1, 1.5, 0.75, 1.5, 0.75]),
+                    "AAPL": np.cumprod([1, 1.5, 1.5, 0.75, 0.75]),
+                    "FLAT": 100.0,
+                },
+                index=pd.bdate_range("2025-01-06", periods=5),
+            )
+            return PriceHistory(prices=prices[tickers], source="Test", warnings=[])
+
+    monkeypatch.setitem(
+        app.dependency_overrides, get_market_data_provider, FlatAssetProvider
+    )
+    tickers = ["SPY", "FLAT", "AAPL"]
+    with TestClient(app) as client:
+        response = client.post(
+            "/portfolio/analyze",
+            json={"positions": [{"ticker": t, "weight": 1 / 3} for t in tickers]},
+        )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["correlation"] == {
+        "tickers": tickers,
+        "matrix": [[1.0, None, 0.0], [None, None, None], [0.0, None, 1.0]],
+        "highest_correlations": [
+            {"asset_1": "SPY", "asset_2": "AAPL", "correlation": 0.0}
+        ],
+    }
+    assert any("zero return variance" in w for w in result["data_quality"]["warnings"])
+
+
 @pytest.mark.parametrize(
     "problem",
     [

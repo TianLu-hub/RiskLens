@@ -123,14 +123,39 @@ export function RiskDashboard() {
   const [storageReady, setStorageReady] = useState(false);
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
   const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const validation = useMemo(
+    () => validatePortfolioInput(positions),
+    [positions],
+  );
+
+  const {
+    analysis,
+    analysisRevision,
+    inputsDirty,
+    restoredAt,
+    hydrateResult,
+    saving,
+    snapshotError,
+    toggleSaving,
+    isDemo,
+    isLoading,
+    isSlow,
+    error,
+    runAnalysis,
+    cancelAnalysis,
+  } = usePortfolioAnalysis(
+    { positions, lookbackYears, riskFreeRate },
+    validation.validPositions,
+  );
   // Browser storage is an external system unavailable during server rendering.
   // Hydrate once after mount; gate writes so defaults cannot overwrite saved inputs.
   /* eslint-disable react/react-compiler */
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(PORTFOLIO_STORAGE_KEY);
+      const saved = raw ? parseSavedPortfolio(raw) : null;
+      hydrateResult(saved);
       if (raw) {
-        const saved = parseSavedPortfolio(raw);
         if (saved) {
           setPositions(saved.positions);
           setLookbackYears(saved.lookbackYears);
@@ -146,7 +171,7 @@ export function RiskDashboard() {
       setStorageUnavailable(true);
     }
     setStorageReady(true);
-  }, []);
+  }, [hydrateResult]);
 
   useEffect(() => {
     if (!storageReady) return;
@@ -164,31 +189,17 @@ export function RiskDashboard() {
   }, [positions, lookbackYears, riskFreeRate, storageReady]);
   /* eslint-enable react/react-compiler */
 
-  const validation = useMemo(
-    () => validatePortfolioInput(positions),
-    [positions],
-  );
-
   function updatePositions(next: PositionInput[]) {
     setPositions(next);
     setStorageNotice(null);
     if (preset !== 'Custom') setPreset('Custom');
   }
 
-  const {
-    analysis,
-    analysisRevision,
-    inputsDirty,
-    isDemo,
-    isLoading,
-    isSlow,
-    error,
-    runAnalysis,
-    cancelAnalysis,
-  } = usePortfolioAnalysis(
-    { positions, lookbackYears, riskFreeRate },
-    validation.validPositions,
-  );
+  const showingSaved =
+    restoredAt !== null &&
+    (activeSection === 'overview' ||
+      activeSection === 'factor-exposure' ||
+      activeSection === 'risk-officer');
 
   return (
     <main className="risk-workspace min-h-screen bg-background text-foreground">
@@ -223,13 +234,13 @@ export function RiskDashboard() {
           </span>
           <Badge
             className={
-              !isDemo
+              !isDemo && !showingSaved
                 ? 'rounded border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
                 : 'rounded border-amber-300/20 bg-amber-300/10 text-amber-200'
             }
           >
             <span
-              className={`size-1.5 rounded-full ${!isDemo ? 'bg-emerald-400' : 'bg-amber-300'}`}
+              className={`size-1.5 rounded-full ${!isDemo && !showingSaved ? 'bg-emerald-400' : 'bg-amber-300'}`}
             />
             {activeSection === 'var-backtest'
               ? t('MODEL VALIDATION')
@@ -238,9 +249,13 @@ export function RiskDashboard() {
                 : activeSection === 'optimization' ||
                     activeSection === 'backtest'
                   ? dataCopy.simulationBadge
-                  : !isDemo
-                    ? t('HISTORICAL DATA')
-                    : t('DEMO SNAPSHOT')}
+                  : showingSaved
+                    ? locale === 'zh'
+                      ? '本机快照'
+                      : 'SAVED RESULT'
+                    : !isDemo
+                      ? t('HISTORICAL DATA')
+                      : t('DEMO SNAPSHOT')}
           </Badge>
         </div>
       </header>
@@ -340,6 +355,27 @@ export function RiskDashboard() {
                 validation={validation}
                 isLoading={isLoading}
               />
+              <label className="flex cursor-pointer items-start gap-2 px-4 pb-3 text-xs leading-5 text-muted-foreground">
+                <input
+                  type="checkbox"
+                  className="mt-1 accent-primary"
+                  checked={saving}
+                  disabled={!storageReady || isLoading}
+                  onChange={toggleSaving}
+                />
+                <span>
+                  {locale === 'zh'
+                    ? '在本机保存上次分析结果'
+                    : 'Save last analysis on this device'}
+                  {saving && (
+                    <span className="block">
+                      {locale === 'zh'
+                        ? '取消勾选可删除结果，保留持仓设置。'
+                        : 'Uncheck to delete the result and keep portfolio settings.'}
+                    </span>
+                  )}
+                </span>
+              </label>
             </div>
             <div
               className={`bg-sidebar p-3 lg:sticky lg:bottom-0 lg:z-10 lg:border-t lg:border-border ${portfolioOpen ? 'col-span-2' : ''}`}
@@ -399,6 +435,29 @@ export function RiskDashboard() {
               </p>
             )}
           </div>
+          {showingSaved && (
+            <output className="mb-1 block text-xs leading-5 text-amber-200">
+              {locale === 'zh' ? '上次分析存于本机 ' : 'Saved on this device '}
+              <time dateTime={new Date(restoredAt).toISOString()}>
+                {new Date(restoredAt).toLocaleString(
+                  locale === 'zh' ? 'zh-CN' : 'en-US',
+                  { dateStyle: 'medium', timeStyle: 'short' },
+                )}
+              </time>
+              {locale === 'zh' ? ' · 尚未刷新' : ' · Not refreshed'}
+            </output>
+          )}
+          {snapshotError && (
+            <output className="mb-3 block text-xs leading-5 text-amber-200">
+              {snapshotError === 'remove'
+                ? locale === 'zh'
+                  ? '无法删除本机结果。请检查浏览器存储权限后重试。'
+                  : 'Could not delete the saved result. Check browser storage access and retry.'
+                : locale === 'zh'
+                  ? '本次结果未能保存在本机，仍可正常分析。'
+                  : 'Could not save this result on your device. Analysis is still available.'}
+            </output>
+          )}
           {isSlow && (
             <output className="mb-3 block border-l-2 border-primary bg-primary/5 px-3 py-2 text-sm">
               {t(
@@ -423,7 +482,11 @@ export function RiskDashboard() {
                 {t(error)}{' '}
                 {isDemo
                   ? t('The labeled demo snapshot remains visible.')
-                  : t('The previous historical analysis remains visible.')}
+                  : showingSaved
+                    ? locale === 'zh'
+                      ? '仍显示本机保存的上次分析结果。'
+                      : 'The saved result is still shown.'
+                    : t('The previous historical analysis remains visible.')}
               </AlertDescription>
             </Alert>
           )}

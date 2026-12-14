@@ -8,6 +8,11 @@ import {
   type DataQuality,
 } from '@/lib/data-provenance';
 
+function duration(ms: number) {
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
+  return ms < 1 ? '<1 ms' : `${Math.round(ms)} ms`;
+}
+
 export function DataProvenance({
   quality,
   demo = false,
@@ -47,14 +52,16 @@ export function DataProvenance({
       </details>
     );
   }
-  const cacheText =
-    view.cache === 'hit'
-      ? c.hit
-      : view.cache === 'miss'
-        ? c.miss
-        : view.cache === 'not-applicable'
-          ? c.na
-          : c.unknown;
+  const cacheText = {
+    hit: c.hit,
+    partial: c.partial,
+    miss: c.miss,
+    'not-applicable': c.na,
+    unknown: c.unknown,
+  }[view.cache];
+  const timing = view.timing;
+  const oldest =
+    (meta?.cached_tickers?.length ?? 0) > 0 && (meta?.assets.length ?? 0) > 1;
   return (
     <section
       aria-label={c.title}
@@ -83,7 +90,9 @@ export function DataProvenance({
           <dd className="font-mono text-sm">{view.asOf}</dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">{c.fetched}</dt>
+          <dt className="text-muted-foreground">
+            {oldest ? c.oldest : c.fetched}
+          </dt>
           <dd className="font-mono">
             {view.synthetic ? c.na : (view.fetchedAt ?? c.unknown)}
           </dd>
@@ -113,6 +122,35 @@ export function DataProvenance({
           </dd>
         </div>
       </dl>
+      {view.cache === 'partial' && (
+        <div className="mt-2 break-words">
+          <span className="text-muted-foreground">{c.reused} · </span>
+          {meta?.cached_tickers?.join(', ')}
+          <span className="ml-3 text-muted-foreground">{c.downloaded} · </span>
+          {meta?.fetched_tickers?.join(', ')}
+        </div>
+      )}
+      {timing && (
+        <div className="mt-3 border-t border-border pt-2">
+          <dl className="flex flex-wrap gap-x-6 gap-y-1">
+            {(
+              [
+                [c.request, timing.requestMs],
+                [c.market, timing.marketMs],
+                [c.analytics, timing.analyticsMs],
+              ] as const
+            ).map(([label, ms]) =>
+              ms === undefined ? null : (
+                <div className="flex items-baseline gap-2" key={label}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="font-mono tabular-nums">{duration(ms)}</dd>
+                </div>
+              ),
+            )}
+          </dl>
+          <p className="mt-1 text-muted-foreground">{c.timingNote}</p>
+        </div>
+      )}
       {!view.synthetic && (
         <p className="mt-2 text-muted-foreground">{c.cacheNote}</p>
       )}

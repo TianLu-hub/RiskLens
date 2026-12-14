@@ -37,6 +37,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
+    expose_headers=["Server-Timing"],
 )
 app.include_router(portfolio_router)
 app.include_router(stress_router)

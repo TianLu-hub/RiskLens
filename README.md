@@ -28,7 +28,7 @@ Click the ⓘ beside a metric to read its definition, formula, interpretation, a
 
 Default portfolio: **AAPL 20% · MSFT 20% · NVDA 15% · SPY 25% · TLT 20%**.
 
-Portfolio edits, lookback, and risk-free rate are saved in this browser and restored on refresh. Results are not saved: click **Analyze portfolio** to load historical data. Changed inputs are flagged until a matching analysis completes; the Risk Officer asks for an updated analysis before interpreting the new portfolio. Storage is device/browser-specific, and analysis still works when browser storage is unavailable.
+This browser keeps the portfolio draft, lookback and risk-free rate. Click **Analyze portfolio** to fetch historical results. If you enable **Save last analysis on this device**, the browser also keeps one successful historical analysis. A reload restores it only for matching inputs and API origin. **Saved result** shows when it was saved. Check the data date and click **Refresh analysis** for an updated result. Unchecking deletes the stored result and keeps the draft. Anyone with access to that browser profile may be able to read stored data. Analysis still works if storage is blocked.
 
 ## Architecture
 
@@ -270,7 +270,11 @@ Exit code `0` means the requested checks passed; `1` identifies a failed check; 
 
 ## Data provenance
 
-Market-history caching is process-local: a 15-minute TTL and a default cap of 128 portfolio/date-range entries. Requests remove expired entries; when full, the least recently used entry is evicted. Cache hits do not extend the original expiry. The entry cap limits retained snapshots, not total process memory or concurrent downloads.
+Each backend process caches validated prices by ticker and exact date range for 15 minutes, up to 128 entries by default. A hit keeps the original expiry. The least recently used entry is evicted at capacity. Adding a stock usually fetches only that stock. Every request realigns the original series before filling gaps and calculating returns. A mix of adjusted and unadjusted prices triggers a new full download. In **Data details**, partial hits list reused and fetched tickers. The fetch time is the earliest contributing fetch, and `cache_hit` is true only for a full hit.
+
+Analysis, optimization, allocation backtests and VaR validation expose `Server-Timing` in milliseconds. `market` includes provider calls, cache lookups, alignment and any separate benchmark. `analytics` covers the remaining service work. The browser measures total request time through JSON parsing, including network and startup delays. Saved results and demo data omit this timing. No timings are sent to third-party monitoring services.
+
+An undefined correlation, including the diagonal for a constant series, is `null` in the API and **N/A** in the heatmap. The rankings exclude undefined pairs and retain genuine zero correlations.
 
 Within a backend process, concurrent misses for the same tickers and date range share one fetch. Each caller receives its own snapshot. Cached reads remain available while Yahoo is busy. Separate downloads are serialized because the pinned yfinance version shares mutable results across calls. A caller can wait up to 10 seconds for a Yahoo request slot or 30 seconds to join an existing fetch before receiving a retryable `503`. These limits do not cap total request time.
 

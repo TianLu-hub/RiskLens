@@ -44,7 +44,7 @@ def test_expired_entries_are_reclaimed_even_when_not_requested_again(
     assert fetch(provider, "OLD").provenance.cache_hit is True
     Clock.current += timedelta(minutes=14)
     fetch(provider, "LATEST")
-    assert {key[0] for key in provider._cache} == {("NEWER",), ("LATEST",)}
+    assert {key[0] for key in provider._cache} == {"NEWER", "LATEST"}
     cached = fetch(provider, "NEWER")
     assert cached.provenance.cache_hit is True
     assert cached.provenance.fetched_at == newer.provenance.fetched_at
@@ -66,7 +66,7 @@ def test_capacity_evicts_least_recently_used_and_refetches_it(
     assert fetch(provider, "AAA").provenance.cache_hit is True
     fetch(provider, "CCC")
     assert len(provider._cache) == 2
-    assert {key[0] for key in provider._cache} == {("AAA",), ("CCC",)}
+    assert {key[0] for key in provider._cache} == {"AAA", "CCC"}
     assert fetch(provider, "AAA").provenance.fetched_at == first.provenance.fetched_at
     assert fetch(provider, "BBB").provenance.cache_hit is False
     assert downloads == ["AAA", "BBB", "CCC", "BBB"]

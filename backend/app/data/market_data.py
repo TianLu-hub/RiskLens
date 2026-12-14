@@ -19,7 +19,8 @@ from yfinance.exceptions import YFPricesMissingError
 
 from app.data.provenance import AssetCoverage, MarketDataProvenance
 
-_CacheKey = tuple[tuple[str, ...], str, str]
+_CacheKey = tuple[str, str, str]
+_BatchKey = tuple[tuple[str, ...], str, str]
 _YAHOO_LOCK = Lock()
 _YAHOO_WAIT_SECONDS = 10
 _SHARED_FETCH_WAIT_SECONDS = 30
@@ -71,6 +72,15 @@ class PriceHistory:
     provenance: MarketDataProvenance | None = None
 
 
+@dataclass(frozen=True)
+class _RawHistory:
+    """One security's observations before any portfolio-specific alignment."""
+
+    prices: pd.Series
+    fetched_at: datetime
+    adjusted: bool
+
+
 class MarketDataProvider(ABC):
     """Interface implemented by all future price-history providers."""
 
@@ -94,38 +104,27 @@ class YahooFinanceProvider(MarketDataProvider):
             raise ValueError("max_cache_entries must be positive")
         self.cache_ttl = cache_ttl
         self.max_cache_entries = max_cache_entries
-        self._cache: OrderedDict[_CacheKey, tuple[datetime, PriceHistory]] = (
-            OrderedDict()
-        )
-        self._pending: dict[_CacheKey, Future[PriceHistory]] = {}
+        self._cache: OrderedDict[_CacheKey, _RawHistory] = OrderedDict()
+        self._pending: dict[_BatchKey, Future[PriceHistory]] = {}
         self._lock = Lock()
 
     def get_adjusted_prices(
         self, tickers: list[str], start: datetime, end: datetime
     ) -> PriceHistory:
         normalized = sorted({ticker.strip().upper() for ticker in tickers})
-        key = (tuple(normalized), start.date().isoformat(), end.date().isoformat())
+        dates = (start.date().isoformat(), end.date().isoformat())
+        key = (tuple(normalized), *dates)
         with self._lock:
-            self._evict_expired(datetime.now(UTC))
-            cached = self._cache.get(key)
-            if cached:
-                self._cache.move_to_end(key)
-                return self._copy_history(cached[1], cache_hit=True)
             owner = key not in self._pending
             if owner:
                 self._pending[key] = Future()
             pending = self._pending[key]
 
-        # Concurrent misses share one fetch, including recovery and validation.
+        # Equivalent requests share one fetch, including recovery and validation.
         # Wait outside the cache lock so unrelated cache hits stay responsive.
         if owner:
             try:
-                fetched_at, history = self._fetch_history(normalized, start, end)
-                with self._lock:
-                    self._evict_expired(datetime.now(UTC))
-                    self._cache[key] = (fetched_at, history)
-                    while len(self._cache) > self.max_cache_entries:
-                        self._cache.popitem(last=False)
+                history = self._fetch_history(normalized, dates, start, end)
                 pending.set_result(history)
             except BaseException as exc:
                 pending.set_exception(exc)
@@ -139,26 +138,118 @@ class YahooFinanceProvider(MarketDataProvider):
             except TimeoutError as exc:
                 raise MarketDataUnavailableError(_UNAVAILABLE) from exc
 
-        # Serialize copies of shared pandas frames. Only later cache reads are hits.
+        # Callers may freely modify their own copy of a shared result.
         with self._lock:
-            return self._copy_history(history)
+            return PriceHistory(
+                prices=history.prices.copy(deep=True),
+                source=history.source,
+                warnings=list(history.warnings),
+                provenance=history.provenance.model_copy(deep=True)
+                if history.provenance is not None
+                else None,
+            )
 
     def _fetch_history(
-        self, normalized: list[str], start: datetime, end: datetime
-    ) -> tuple[datetime, PriceHistory]:
-        prices, has_adjusted_close = self._download_prices(normalized, start, end)
-        fetched_at = datetime.now(UTC)
+        self,
+        normalized: list[str],
+        dates: tuple[str, str],
+        start: datetime,
+        end: datetime,
+    ) -> PriceHistory:
+        with self._lock:
+            self._evict_expired(datetime.now(UTC))
+            cached = {}
+            for ticker in normalized:
+                key = (ticker, *dates)
+                if key in self._cache:
+                    self._cache.move_to_end(key)
+                    cached[ticker] = self._cache[key]
 
-        prices = prices[normalized]
+        if len({item.adjusted for item in cached.values()}) > 1:
+            cached = {}
+        missing = [ticker for ticker in normalized if ticker not in cached]
+        fresh = self._fetch_raw(missing, start, end) if missing else {}
+        histories = cached | fresh
+        # Refresh once if the new batch has a different basis or a cached
+        # observation expired while the upstream request was in progress.
+        if (
+            cached
+            and fresh
+            and (
+                len({item.adjusted for item in histories.values()}) > 1
+                or datetime.now(UTC) - min(item.fetched_at for item in cached.values())
+                >= self.cache_ttl
+            )
+        ):
+            cached = {}
+            fresh = histories = self._fetch_raw(normalized, start, end)
+
+        # The same pandas Series may be used by overlapping portfolio requests.
+        with self._lock:
+            original_prices = pd.concat(
+                [histories[ticker].prices for ticker in normalized], axis=1
+            ).sort_index()
+        result = self._align_history(
+            original_prices,
+            fetched_at=min(item.fetched_at for item in histories.values()),
+            has_adjusted_close=histories[normalized[0]].adjusted,
+            cached_tickers=list(cached),
+            fetched_tickers=list(fresh),
+        )
+        # Publish only after validation and alignment succeed. A delayed
+        # overlapping request must not overwrite a newer observation.
+        if fresh:
+            with self._lock:
+                now = datetime.now(UTC)
+                self._evict_expired(now)
+                for ticker, item in fresh.items():
+                    key = (ticker, *dates)
+                    previous = self._cache.get(key)
+                    if now - item.fetched_at >= self.cache_ttl or (
+                        previous and previous.fetched_at > item.fetched_at
+                    ):
+                        continue
+                    self._cache[key] = item
+                    self._cache.move_to_end(key)
+                while len(self._cache) > self.max_cache_entries:
+                    self._cache.popitem(last=False)
+        return result
+
+    def _fetch_raw(
+        self, tickers: list[str], start: datetime, end: datetime
+    ) -> dict[str, _RawHistory]:
+        prices, adjusted = self._download_prices(tickers, start, end)
+        fetched_at = datetime.now(UTC)
+        if not prices.columns.is_unique:
+            raise MarketDataUnavailableError(_UNAVAILABLE)
+        prices = prices[tickers]
         self._validate_observed_prices(prices)
         prices.index = self._validated_trading_dates(prices.index)
-        prices = prices.sort_index()
-        original_counts = prices.notna().sum()
-        original_prices = prices.copy()
+        # Yahoo outer-joins ticker calendars. Do not carry another security's
+        # dates into a later subset. Preserve explicitly empty provider rows,
+        # including single-ticker gaps, for the existing fill/coverage policy.
+        empty_rows = prices.isna().all(axis=1)
+        return {
+            ticker: _RawHistory(
+                values[values.notna() | empty_rows].copy(), fetched_at, adjusted
+            )
+            for ticker, values in prices.items()
+        }
+
+    def _align_history(
+        self,
+        original_prices: pd.DataFrame,
+        *,
+        fetched_at: datetime,
+        has_adjusted_close: bool,
+        cached_tickers: list[str],
+        fetched_tickers: list[str],
+    ) -> PriceHistory:
+        original_counts = original_prices.notna().sum()
 
         # Short exchange-specific gaps are forward-filled. Remaining rows are
         # restricted to the common date range so portfolio returns are aligned.
-        prices = prices.ffill(limit=3).dropna(how="any")
+        prices = original_prices.ffill(limit=3).dropna(how="any")
         if len(prices) < 60:
             raise InsufficientHistoryError(
                 "Fewer than 60 aligned trading days are available for this portfolio."
@@ -197,17 +288,19 @@ class YahooFinanceProvider(MarketDataProvider):
                 .date()
                 .isoformat(),
             )
-            for ticker in normalized
+            for ticker in original_prices.columns
         ]
 
-        result = PriceHistory(
+        return PriceHistory(
             prices=prices.astype(float),
             source="Yahoo Finance",
             warnings=warnings,
             provenance=MarketDataProvenance(
                 data_type="historical",
                 fetched_at=fetched_at,
-                cache_hit=False,
+                cache_hit=not fetched_tickers,
+                cached_tickers=cached_tickers,
+                fetched_tickers=fetched_tickers,
                 cache_ttl_seconds=max(0, int(self.cache_ttl.total_seconds())),
                 price_basis="adjusted_close"
                 if has_adjusted_close
@@ -221,7 +314,6 @@ class YahooFinanceProvider(MarketDataProvider):
                 assets=coverage,
             ),
         )
-        return fetched_at, result
 
     def _download_prices(
         self, tickers: list[str], start: datetime, end: datetime
@@ -349,30 +441,11 @@ class YahooFinanceProvider(MarketDataProvider):
 
         expired = [
             key
-            for key, (fetched_at, _) in self._cache.items()
-            if now - fetched_at >= self.cache_ttl
+            for key, item in self._cache.items()
+            if now - item.fetched_at >= self.cache_ttl
         ]
         for key in expired:
             del self._cache[key]
-
-    @staticmethod
-    def _copy_history(
-        history: PriceHistory, *, cache_hit: bool = False
-    ) -> PriceHistory:
-        """Return an isolated snapshot of mutable cached market-data fields."""
-
-        return PriceHistory(
-            prices=history.prices.copy(deep=True),
-            source=history.source,
-            warnings=list(history.warnings),
-            provenance=(
-                history.provenance.model_copy(
-                    deep=True, update={"cache_hit": cache_hit}
-                )
-                if history.provenance is not None
-                else None
-            ),
-        )
 
     @staticmethod
     def _validated_trading_dates(index: pd.Index) -> pd.DatetimeIndex:
@@ -390,7 +463,9 @@ class YahooFinanceProvider(MarketDataProvider):
         if not isinstance(index, pd.DatetimeIndex) or index.hasnans:
             raise MarketDataUnavailableError(message)
         local_dates = index.tz_localize(None)
-        if not local_dates.normalize().is_unique:
+        if not local_dates.is_normalized:
+            local_dates = local_dates.normalize()
+        if not local_dates.is_unique:
             raise MarketDataUnavailableError(message)
         return local_dates
 

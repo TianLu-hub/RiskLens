@@ -106,11 +106,15 @@ export const zhMessages: Record<string, string> = {
   'Stop waiting': '停止等待',
   Cancel: '取消',
   'Refresh analysis': '刷新分析',
-  'Still waiting for historical data. The first request after inactivity can take about a minute.': '正在等待历史行情。服务闲置后，首次请求可能需要约一分钟。',
+  'Still waiting for historical data. The first request after inactivity can take about a minute.':
+    '正在等待历史行情。服务闲置后，首次请求可能需要约一分钟。',
   'Analysis timed out. Please try again.': '分析超时，请重试。',
-  'The analysis service could not be reached. Please try again.': '暂时无法连接分析服务，请重试。',
-  'The stress test service could not be reached. Please try again.': '暂时无法连接压力测试服务，请重试。',
-  'The Risk Officer service could not be reached. Please try again.': '暂时无法连接风险官服务，请重试。',
+  'The analysis service could not be reached. Please try again.':
+    '暂时无法连接分析服务，请重试。',
+  'The stress test service could not be reached. Please try again.':
+    '暂时无法连接压力测试服务，请重试。',
+  'The Risk Officer service could not be reached. Please try again.':
+    '暂时无法连接风险官服务，请重试。',
   'Calculating…': '计算中…',
   'Analyze portfolio': '分析组合',
   'Ticker {index}': '资产代码 {index}',
@@ -146,6 +150,11 @@ export const zhMessages: Record<string, string> = {
     '对齐日收益率的 Pearson 相关系数',
   'Asset correlation matrix': '资产相关性矩阵',
   'Strongest pairs': '最强相关资产对',
+  'N/A means correlation is undefined because an asset’s daily returns were constant.':
+    'N/A 表示某项资产的日收益率恒定，无法计算相关系数。',
+  'No pairs to rank': '暂无可排名的资产对',
+  'At least one asset has zero return variance; some correlations are unavailable.':
+    '至少一项资产的收益率方差为零，部分相关系数无法计算。',
   Concentration: '集中度',
   'Position-level diversification measures': '持仓层面的分散化指标',
   'Effective positions': '有效持仓数量',

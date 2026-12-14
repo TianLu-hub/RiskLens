@@ -46,6 +46,22 @@ test('legacy APIs never imply a fresh download or gap-free data', () => {
   assert.equal(view.asOf, quality.end_date);
 });
 
+test('partial reuse is distinct from a full hit or an entirely new download', () => {
+  const result = {
+    ...quality,
+    requestTiming: { requestMs: 900, marketMs: 500, analyticsMs: 120 },
+    provenance: {
+      ...provenance,
+      cached_tickers: ['SPY'],
+      fetched_tickers: ['AAPL'],
+    },
+  };
+  assert.equal(provenanceView(result).cache, 'partial');
+  assert.equal(provenanceView(result).timing.marketMs, 500);
+  assert.equal(provenanceView(result, true).timing, undefined);
+  assert.equal(provenanceView(result, true).cache, 'not-applicable');
+});
+
 test('demo data never claims a fetch time or a cache hit', () => {
   for (const view of [
     provenanceView({ ...quality, provenance }, true),

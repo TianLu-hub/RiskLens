@@ -35,6 +35,32 @@ const request = {
   risk_free_rate: 0.04,
 };
 
+test('client retains measured zero durations and ignores proxy entries', async (t) => {
+  const headers = {
+    'Server-Timing': 'edge;dur=20, market;dur=0.00, analytics;dur=3.42',
+  };
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ data_quality: { source: 'Example' } }, { headers }),
+  );
+  const { data_quality } = await analyzePortfolio(request);
+  assert.equal(data_quality.source, 'Example');
+  assert.equal(data_quality.requestTiming.marketMs, 0);
+  assert.equal(data_quality.requestTiming.analyticsMs, 3.42);
+  assert.ok(data_quality.requestTiming.requestMs >= 0);
+});
+
+test('legacy or malformed timings never create server measurements', async (t) => {
+  const headers = {};
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ data_quality: {} }, { headers }),
+  );
+  for (const value of ['', 'market;dur=-1, analytics;dur=NaN', 'edge;dur=50']) {
+    if (value) headers['Server-Timing'] = value;
+    const { data_quality } = await optimizePortfolio(request);
+    assert.deepEqual(Object.keys(data_quality.requestTiming), ['requestMs']);
+  }
+});
+
 for (const errorCase of [
   {
     status: 503,

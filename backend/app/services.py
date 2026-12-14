@@ -241,10 +241,8 @@ def _series_points(series: pd.Series) -> list[TimeSeriesPoint]:
     ]
 
 
-def _finite_matrix(matrix: pd.DataFrame) -> list[list[float]]:
-    """Serialize NaN correlations as zero while preserving diagonal identity."""
+def _finite_matrix(matrix: pd.DataFrame) -> list[list[float | None]]:
+    """Keep measured correlations and mark undefined cells, including the diagonal."""
 
     values = matrix.to_numpy(dtype=float)
-    values = np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
-    np.fill_diagonal(values, 1.0)
-    return values.tolist()
+    return np.where(np.isfinite(values), values, None).tolist()
