@@ -1,5 +1,6 @@
 export const workspaceSections = [
   'overview',
+  'compare',
   'stress-testing',
   'factor-exposure',
   'optimization',

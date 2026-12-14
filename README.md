@@ -19,6 +19,7 @@ Click the ⓘ beside a metric to read its definition, formula, interpretation, a
 | Area | Implemented capability |
 | --- | --- |
 | Risk overview | Geometric return, volatility, Sharpe estimate, historical one-day VaR/CVaR, drawdown, correlation, Euler risk contribution, concentration, and rule-based flags. |
+| Portfolio comparison | Compare two allocations over the same trading dates. View cumulative returns, drawdowns, seven metrics, asset risk contributions and four hypothetical shocks. |
 | Stress testing | Market, technology, interest-rate, and ticker shocks; simplified historical-style presets; asset/factor P&L attribution with disclosed fallback assumptions. |
 | Risk Officer | Bounded English/Chinese scenario parsing and evidence-grounded explanations; optional OpenAI Structured Outputs mode is off by default. |
 | Factor exposure | Historical regression against SPY: beta, alpha, R², residual volatility, and rolling 60-day beta. SMB/HML are not fabricated. |
@@ -29,6 +30,10 @@ Click the ⓘ beside a metric to read its definition, formula, interpretation, a
 Default portfolio: **AAPL 20% · MSFT 20% · NVDA 15% · SPY 25% · TLT 20%**.
 
 This browser keeps the portfolio draft, lookback and risk-free rate. Click **Analyze portfolio** to fetch historical results. If you enable **Save last analysis on this device**, the browser also keeps one successful historical analysis. A reload restores it only for matching inputs and API origin. **Saved result** shows when it was saved. Check the data date and click **Refresh analysis** for an updated result. Unchecking deletes the stored result and keeps the draft. Anyone with access to that browser profile may be able to read stored data. Analysis still works if storage is blocked.
+
+Open **Compare** to test changes without replacing your holdings. A follows the current portfolio until you edit it. B starts with 60% SPY and 40% BND. Select **Copy A** to change just a few weights. Comparison edits last until you reload the page.
+
+Both sides use daily rebalancing without transaction costs. The shared history needs at least 60 aligned prices and may be shorter than the selected lookback. Changes are B minus A, in percentage points for percentage metrics. The four shocks are hypothetical and use the same fallback exposures and durations as the stress engine.
 
 ## Architecture
 
@@ -179,6 +184,7 @@ Alternatively, run `docker compose up --build` at the repository root; the front
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /portfolio/analyze` | Historical risk and data quality. |
+| `POST /portfolio/compare` | Send two lists of ticker/weight pairs in `positions_a` and `positions_b`, with shared `lookback_years` (1, 3 or 5) and `risk_free_rate` (decimal). Returns common dates and paired results. |
 | `POST /portfolio/stress-test` | Hypothetical shocks and P&L attribution. |
 | `POST /portfolio/optimize` | In-sample allocation comparison. |
 | `POST /portfolio/backtest` | Chronological walk-forward comparison. |

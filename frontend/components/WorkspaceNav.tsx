@@ -5,6 +5,7 @@ import {
   Activity,
   BarChart3,
   BrainCircuit,
+  Columns2,
   FlaskConical,
   History,
   ShieldCheck,
@@ -22,6 +23,14 @@ export const workspaceViews = [
     title: 'Portfolio overview',
     description: 'Historical risk, in perspective.',
     icon: BarChart3,
+  },
+  {
+    id: 'compare',
+    label: 'Compare',
+    title: 'Portfolio comparison',
+    description:
+      'Compare two allocations on the same trading dates. Edits here stay separate from your portfolio.',
+    icon: Columns2,
   },
   {
     id: 'stress-testing',

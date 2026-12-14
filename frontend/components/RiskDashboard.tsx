@@ -48,6 +48,7 @@ import {
 import { DEMO_PORTFOLIOS } from '@/lib/demo-data';
 import type { DemoPortfolioName, PositionInput } from '@/lib/types';
 
+const ComparisonPanel = lazy(() => import('@/components/ComparisonPanel'));
 const StressTestPanel = lazy(() =>
   import('@/components/StressTestPanel').then((m) => ({
     default: m.StressTestPanel,
@@ -113,6 +114,7 @@ export function RiskDashboard() {
     getServerSection,
   );
   const view = workspaceViews.find((item) => item.id === activeSection)!;
+  const comparing = activeSection === 'compare';
   const [portfolioOpen, setPortfolioOpen] = useState(false);
   const [positions, setPositions] = useState<PositionInput[]>(() =>
     DEMO_PORTFOLIOS['Mega-Cap Tech'].map((position) => ({ ...position })),
@@ -234,28 +236,34 @@ export function RiskDashboard() {
           </span>
           <Badge
             className={
-              !isDemo && !showingSaved
-                ? 'rounded border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
-                : 'rounded border-amber-300/20 bg-amber-300/10 text-amber-200'
+              comparing
+                ? 'rounded border-primary/20 bg-primary/10 text-primary'
+                : !isDemo && !showingSaved
+                  ? 'rounded border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
+                  : 'rounded border-amber-300/20 bg-amber-300/10 text-amber-200'
             }
           >
-            <span
-              className={`size-1.5 rounded-full ${!isDemo && !showingSaved ? 'bg-emerald-400' : 'bg-amber-300'}`}
-            />
-            {activeSection === 'var-backtest'
-              ? t('MODEL VALIDATION')
-              : activeSection === 'stress-testing'
-                ? dataCopy.stressBadge
-                : activeSection === 'optimization' ||
-                    activeSection === 'backtest'
-                  ? dataCopy.simulationBadge
-                  : showingSaved
-                    ? locale === 'zh'
-                      ? '本机快照'
-                      : 'SAVED RESULT'
-                    : !isDemo
-                      ? t('HISTORICAL DATA')
-                      : t('DEMO SNAPSHOT')}
+            {!comparing && (
+              <span
+                className={`size-1.5 rounded-full ${!isDemo && !showingSaved ? 'bg-emerald-400' : 'bg-amber-300'}`}
+              />
+            )}
+            {comparing
+              ? t('A/B comparison')
+              : activeSection === 'var-backtest'
+                ? t('MODEL VALIDATION')
+                : activeSection === 'stress-testing'
+                  ? dataCopy.stressBadge
+                  : activeSection === 'optimization' ||
+                      activeSection === 'backtest'
+                    ? dataCopy.simulationBadge
+                    : showingSaved
+                      ? locale === 'zh'
+                        ? '本机快照'
+                        : 'SAVED RESULT'
+                      : !isDemo
+                        ? t('HISTORICAL DATA')
+                        : t('DEMO SNAPSHOT')}
           </Badge>
         </div>
       </header>
@@ -266,7 +274,25 @@ export function RiskDashboard() {
           className="min-w-0 border-b border-border bg-sidebar lg:sticky lg:top-16 lg:h-[calc(100dvh-4rem)] lg:scroll-pb-24 lg:overflow-y-auto lg:border-r lg:border-b-0"
         >
           <WorkspaceNav active={activeSection} />
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center lg:block">
+          {comparing && (
+            <div className="hidden px-4 py-5 lg:block">
+              <p className="section-label">{t('Comparison method')}</p>
+              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                {t(
+                  'Both portfolios rebalance daily at the selected weights. Trading costs are excluded.',
+                )}
+              </p>
+              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                {t(
+                  'The common history may be shorter than the requested period.',
+                )}
+              </p>
+            </div>
+          )}
+          <div
+            hidden={comparing}
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center lg:block"
+          >
             <button
               type="button"
               className={`flex items-center gap-1 px-3 py-3 text-sm sm:gap-2 sm:px-4 lg:hidden ${portfolioOpen ? 'col-span-2 justify-between' : ''}`}
@@ -435,7 +461,7 @@ export function RiskDashboard() {
               </p>
             )}
           </div>
-          {showingSaved && (
+          {!comparing && showingSaved && (
             <output className="mb-1 block text-xs leading-5 text-amber-200">
               {locale === 'zh' ? '上次分析存于本机 ' : 'Saved on this device '}
               <time dateTime={new Date(restoredAt).toISOString()}>
@@ -447,7 +473,7 @@ export function RiskDashboard() {
               {locale === 'zh' ? ' · 尚未刷新' : ' · Not refreshed'}
             </output>
           )}
-          {snapshotError && (
+          {!comparing && snapshotError && (
             <output className="mb-3 block text-xs leading-5 text-amber-200">
               {snapshotError === 'remove'
                 ? locale === 'zh'
@@ -458,14 +484,14 @@ export function RiskDashboard() {
                   : 'Could not save this result on your device. Analysis is still available.'}
             </output>
           )}
-          {isSlow && (
+          {!comparing && isSlow && (
             <output className="mb-3 block border-l-2 border-primary bg-primary/5 px-3 py-2 text-sm">
               {t(
                 'Still waiting for historical data. The first request after inactivity can take about a minute.',
               )}
             </output>
           )}
-          {(storageNotice || storageUnavailable) && (
+          {!comparing && (storageNotice || storageUnavailable) && (
             <output className="mb-3 block text-xs leading-5 text-muted-foreground">
               {storageUnavailable
                 ? t(
@@ -474,7 +500,7 @@ export function RiskDashboard() {
                 : storageNotice && t(storageNotice)}
             </output>
           )}
-          {error && (
+          {!comparing && error && (
             <Alert variant="destructive" className="mb-3 rounded-sm">
               <AlertTriangle />
               <AlertTitle>{t('Analysis unavailable')}</AlertTitle>
@@ -502,6 +528,15 @@ export function RiskDashboard() {
               <OverviewCharts analysis={analysis} />
             </>
           )}
+          <WorkspacePanel active={comparing}>
+            {storageReady && (
+              <ComparisonPanel
+                positions={positions}
+                lookbackYears={lookbackYears}
+                riskFreeRate={riskFreeRate}
+              />
+            )}
+          </WorkspacePanel>
           <WorkspacePanel active={activeSection === 'factor-exposure'}>
             <DataProvenance
               compact

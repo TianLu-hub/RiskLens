@@ -12,12 +12,14 @@ from app.data.market_data import (
     MarketDataUnavailableError,
     get_market_data_provider,
 )
+from app.models.comparison import CompareRequest, CompareResponse
 from app.models.portfolio import AnalyzeRequest, normalize_ticker
 from app.models.responses import (
     HistoryPoint,
     MarketHistoryResponse,
     PortfolioAnalysisResponse,
 )
+from app.risk.comparison import compare_portfolios
 from app.services import analyze_portfolio
 
 router = APIRouter(tags=["portfolio"])
@@ -33,6 +35,17 @@ def analyze(
 
     with measured_analysis(response, provider) as timed:
         return analyze_portfolio(payload, timed)
+
+
+@router.post("/portfolio/compare", response_model=CompareResponse)
+def compare(
+    payload: CompareRequest,
+    response: Response,
+    provider: MarketDataProvider = Depends(get_market_data_provider),
+) -> CompareResponse:
+    """Compare two fixed-weight portfolios without applying either allocation."""
+    with measured_analysis(response, provider) as timed:
+        return compare_portfolios(payload, timed)
 
 
 @router.get("/market/history/{ticker}", response_model=MarketHistoryResponse)

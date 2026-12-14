@@ -1,3 +1,4 @@
+import type { ComparisonRequest, ComparisonResult } from '@/lib/comparison';
 import type {
   AnalyzeRequest,
   BacktestRequest,
@@ -171,6 +172,19 @@ export function analyzePortfolio(
     signal,
     'Analysis',
     'The analysis service could not be reached. Please try again.',
+  );
+}
+
+export function comparePortfolios(
+  payload: ComparisonRequest,
+  signal?: AbortSignal,
+): Promise<ComparisonResult> {
+  return postJson(
+    '/portfolio/compare',
+    payload,
+    signal,
+    'Comparison',
+    'The comparison service could not be reached. Please try again.',
   );
 }
 

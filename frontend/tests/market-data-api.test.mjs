@@ -19,6 +19,7 @@ const { outputText } = ts.transpileModule(source, {
 });
 const {
   analyzePortfolio,
+  comparePortfolios,
   ApiError,
   warmAnalyticsService,
   optimizePortfolio,
@@ -34,6 +35,31 @@ const request = {
   lookback_years: 3,
   risk_free_rate: 0.04,
 };
+
+test('compare sends both allocations in one cancellable request and preserves the server sample', async (t) => {
+  const payload = {
+    positions_a: request.positions,
+    positions_b: [{ ticker: 'BND', weight: 1 }],
+    lookback_years: 1,
+    risk_free_rate: 0.02,
+  };
+  const { signal } = new AbortController();
+  const mock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      data_quality: { observations: 63 },
+      benchmark_available: false,
+    }),
+  );
+  const result = await comparePortfolios(payload, signal);
+  assert.equal(mock.mock.callCount(), 1);
+  const [url, options] = mock.mock.calls[0].arguments;
+  assert.equal(url, 'https://example.invalid/portfolio/compare');
+  assert.equal(options.method, 'POST');
+  assert.deepEqual(JSON.parse(options.body), payload);
+  assert.equal(options.signal, signal);
+  assert.equal(result.data_quality.observations, 63);
+  assert.equal(result.benchmark_available, false);
+});
 
 test('client retains measured zero durations and ignores proxy entries', async (t) => {
   const headers = {

@@ -21,6 +21,7 @@ type Props = {
   onChange: (positions: PositionInput[]) => void;
   validation: ReturnType<typeof validatePortfolioInput>;
   isLoading: boolean;
+  presetLabel?: string;
 };
 
 export function PortfolioEditor({
@@ -30,9 +31,11 @@ export function PortfolioEditor({
   onChange,
   validation,
   isLoading,
+  presetLabel,
 }: Props) {
   const { t } = useLanguage();
   const inputId = useId();
+  const presetId = presetLabel ? `${inputId}-preset` : 'portfolio-preset';
   const { total, isValid } = validation;
 
   function updatePosition(index: number, patch: Partial<PositionInput>) {
@@ -61,19 +64,19 @@ export function PortfolioEditor({
   return (
     <div className="flex flex-col" aria-busy={isLoading}>
       <div className="border-b border-border px-4 py-3">
-        <label className="section-label" htmlFor="portfolio-preset">
-          {t('Portfolio')}
+        <label className="section-label" htmlFor={presetId}>
+          {presetLabel ?? t('Portfolio')}
         </label>
         <NativeSelect
           className="mt-2 w-full"
           size="sm"
-          id="portfolio-preset"
+          id={presetId}
           value={preset}
           disabled={isLoading}
           onChange={(event) =>
             selectPreset(event.target.value as DemoPortfolioName)
           }
-          aria-label={t('Select demo portfolio')}
+          aria-label={presetLabel ?? t('Select demo portfolio')}
         >
           {Object.keys(DEMO_PORTFOLIOS).map((name) => (
             <NativeSelectOption key={name} value={name}>

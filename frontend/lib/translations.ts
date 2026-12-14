@@ -3,6 +3,31 @@ export type Locale = 'en' | 'zh';
 export const LANGUAGE_STORAGE_KEY = 'risklens.language.v1';
 export const zhMessages: Record<string, string> = {
   Overview: '总览',
+  Compare: '组合对比',
+  'A/B comparison': 'A/B 对比',
+  'Portfolio comparison': '投资组合对比',
+  'Compare two allocations on the same trading dates. Edits here stay separate from your portfolio.':
+    '用相同的交易日对比两种配置。在这里编辑不会改变原组合。',
+  'Comparison method': '对比方法',
+  'Both portfolios rebalance daily at the selected weights. Trading costs are excluded.':
+    '两个组合都按所选权重每日再平衡，未计入交易成本。',
+  'The common history may be shorter than the requested period.':
+    '不同资产的行情覆盖期可能不同，可对比的时间取决于共同样本。',
+  'The common sample is shorter than the requested lookback.':
+    '共同样本短于请求的回看区间。',
+  'SPY history is unavailable. The benchmark and both betas are omitted.':
+    '无法获取 SPY 行情，已省略基准曲线和两个组合的 Beta。',
+  'SPY returns have insufficient variance to estimate beta.':
+    'SPY 收益波动过小，无法估计 Beta。',
+  'Zero volatility makes Sharpe and percentage risk contributions undefined for the affected portfolio.':
+    '波动率为零的组合无法计算夏普比率和风险贡献占比。',
+  'At least 60 aligned daily prices are required for comparison.':
+    '至少需要 60 个共同交易日的价格才能对比。',
+  'The provider returned unusable returns for comparison. Please try again.':
+    '行情源返回的数据无法用于对比，请重试。',
+  'The comparison service could not be reached. Please try again.':
+    '暂时无法连接对比服务，请重试。',
+  'Rates +100 bps': '利率上升 100 基点',
   'Stress tests': '压力测试',
   'Factor exposure': '因子暴露',
   Optimization: '组合优化',
