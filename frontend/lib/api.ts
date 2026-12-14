@@ -48,259 +48,155 @@ export class ApiError extends Error {
   }
 }
 
-export async function analyzePortfolio(
+// Start waking a sleeping API while the user edits the portfolio. This request
+// carries no positions, does not poll, and never gates an actual analysis.
+let warmupStarted = false;
+export async function warmAnalyticsService(): Promise<void> {
+  if (warmupStarted) return;
+  warmupStarted = true;
+  try {
+    await fetch(`${getApiBaseUrl()}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(90_000),
+    });
+  } catch {
+    // Real requests report their own errors, even if this check failed.
+  }
+}
+
+type ErrorDetail =
+  | string
+  | { message?: string; code?: string }
+  | Array<{ msg?: string }>;
+
+function requestError(
+  status: number,
+  detail: ErrorDetail | null | undefined,
+  label: string,
+) {
+  const fallback = `${label} failed with status ${status}.`;
+  if (typeof detail === 'string')
+    return new ApiError(detail || fallback, status);
+  if (Array.isArray(detail)) {
+    const message = detail
+      .map((item) => item?.msg)
+      .filter(Boolean)
+      .join('; ');
+    return new ApiError(message || fallback, status);
+  }
+  return new ApiError(detail?.message || fallback, status, detail?.code);
+}
+
+async function postJson<Result>(
+  path: string,
+  payload: unknown,
+  signal: AbortSignal | undefined,
+  label: string,
+  networkMessage: string,
+): Promise<Result> {
+  const url = getApiBaseUrl() + path;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch (error) {
+    if (
+      signal?.aborted ||
+      (error instanceof Error && error.name === 'AbortError')
+    )
+      throw error;
+    throw new ApiError(networkMessage);
+  }
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      detail?: ErrorDetail | null;
+    } | null;
+    signal?.throwIfAborted();
+    throw requestError(response.status, body?.detail, label);
+  }
+  return response.json() as Promise<Result>;
+}
+
+export function analyzePortfolio(
   payload: AnalyzeRequest,
   signal?: AbortSignal,
 ): Promise<PortfolioAnalysis> {
-  const apiBaseUrl = getApiBaseUrl();
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}/portfolio/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError')
-      throw error;
-    throw new ApiError(
-      'The Python analytics service could not be reached. Confirm the backend deployment and CORS configuration, then try again.',
-    );
-  }
-
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?: string | { message?: string; code?: string };
-    } | null;
-    const detail = body?.detail;
-    const message =
-      typeof detail === 'string'
-        ? detail
-        : (detail?.message ??
-          `Analysis failed with status ${response.status}.`);
-    throw new ApiError(
-      message,
-      response.status,
-      typeof detail === 'object' ? detail.code : undefined,
-    );
-  }
-
-  return response.json() as Promise<PortfolioAnalysis>;
+  return postJson(
+    '/portfolio/analyze',
+    payload,
+    signal,
+    'Analysis',
+    'The analysis service could not be reached. Please try again.',
+  );
 }
 
-export async function optimizePortfolio(
+export function optimizePortfolio(
   payload: OptimizeRequest,
   signal?: AbortSignal,
 ): Promise<OptimizationResult> {
-  const apiBaseUrl = getApiBaseUrl();
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}/portfolio/optimize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError')
-      throw error;
-    throw new ApiError('The optimization service could not be reached.');
-  }
-
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?: string | Array<{ msg?: string }> | { message?: string; code?: string };
-    } | null;
-    const detail = body?.detail;
-    const message = typeof detail === 'string'
-      ? detail
-      : Array.isArray(detail)
-        ? detail.map((item) => item.msg).filter(Boolean).join('; ')
-        : detail?.message ?? `Optimization failed with status ${response.status}.`;
-    throw new ApiError(message, response.status);
-  }
-
-  return response.json() as Promise<OptimizationResult>;
+  return postJson(
+    '/portfolio/optimize',
+    payload,
+    signal,
+    'Optimization',
+    'The optimization service could not be reached.',
+  );
 }
 
-export async function backtestPortfolio(
+export function backtestPortfolio(
   payload: BacktestRequest,
   signal?: AbortSignal,
 ): Promise<BacktestResult> {
-  const apiBaseUrl = getApiBaseUrl();
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}/portfolio/backtest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError('The Python backtest service could not be reached.');
-  }
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?: string | Array<{ msg?: string }> | { message?: string; code?: string };
-    } | null;
-    const detail = body?.detail;
-    const message = typeof detail === 'string'
-      ? detail
-      : Array.isArray(detail)
-        ? detail.map((item) => item.msg).filter(Boolean).join('; ')
-        : detail?.message ?? `Backtest failed with status ${response.status}.`;
-    throw new ApiError(message, response.status);
-  }
-  return response.json() as Promise<BacktestResult>;
+  return postJson(
+    '/portfolio/backtest',
+    payload,
+    signal,
+    'Backtest',
+    'The Python backtest service could not be reached.',
+  );
 }
 
-export async function backtestVarPortfolio(
+export function backtestVarPortfolio(
   payload: VarBacktestRequest,
   signal?: AbortSignal,
 ): Promise<VarBacktestResponse> {
-  const apiBaseUrl = getApiBaseUrl();
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}/portfolio/var-backtest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError')
-      throw error;
-    throw new ApiError('The Python VaR backtest service could not be reached.');
-  }
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?:
-        | string
-        | Array<{ msg?: string }>
-        | { message?: string; code?: string };
-    } | null;
-    const detail = body?.detail;
-    const message =
-      typeof detail === 'string'
-        ? detail
-        : Array.isArray(detail)
-          ? detail
-              .map((item) => item.msg)
-              .filter(Boolean)
-              .join('; ')
-          : (detail?.message ??
-            `VaR backtest failed with status ${response.status}.`);
-    throw new ApiError(
-      message,
-      response.status,
-      !Array.isArray(detail) && typeof detail === 'object'
-        ? detail?.code
-        : undefined,
-    );
-  }
-  return response.json() as Promise<VarBacktestResponse>;
+  return postJson(
+    '/portfolio/var-backtest',
+    payload,
+    signal,
+    'VaR backtest',
+    'The Python VaR backtest service could not be reached.',
+  );
 }
 
-export async function runStressTest(
+export function runStressTest(
   payload: StressTestRequest,
   signal?: AbortSignal,
 ): Promise<StressTestResult> {
-  const apiBaseUrl = getApiBaseUrl();
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}/portfolio/stress-test`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError')
-      throw error;
-    throw new ApiError(
-      'The Python stress engine is offline. Start the FastAPI service on port 8000 and try again.',
-    );
-  }
-
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?:
-        | string
-        | Array<{ msg?: string }>
-        | { message?: string; code?: string };
-    } | null;
-    const detail = body?.detail;
-    const message =
-      typeof detail === 'string'
-        ? detail
-        : Array.isArray(detail)
-          ? detail
-              .map((item) => item.msg)
-              .filter(Boolean)
-              .join('; ')
-          : (detail?.message ??
-            `Stress test failed with status ${response.status}.`);
-    throw new ApiError(
-      message,
-      response.status,
-      !Array.isArray(detail) && typeof detail === 'object'
-        ? detail?.code
-        : undefined,
-    );
-  }
-
-  return response.json() as Promise<StressTestResult>;
+  return postJson(
+    '/portfolio/stress-test',
+    payload,
+    signal,
+    'Stress test',
+    'The stress test service could not be reached. Please try again.',
+  );
 }
 
-export async function askRiskOfficer(
+export function askRiskOfficer(
   payload: RiskOfficerRequest,
   signal?: AbortSignal,
 ): Promise<RiskOfficerResult> {
-  const apiBaseUrl = getApiBaseUrl();
-  let response: Response;
-  try {
-    response = await fetch(`${apiBaseUrl}/ai/risk-officer`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError')
-      throw error;
-    throw new ApiError(
-      'The AI Risk Officer backend is unreachable. Confirm that the FastAPI service is online.',
-    );
-  }
-
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as {
-      detail?:
-        | string
-        | Array<{ msg?: string }>
-        | { message?: string; code?: string };
-    } | null;
-    const detail = body?.detail;
-    const message =
-      typeof detail === 'string'
-        ? detail
-        : Array.isArray(detail)
-          ? detail
-              .map((item) => item.msg)
-              .filter(Boolean)
-              .join('; ')
-          : (detail?.message ??
-            `Risk Officer request failed with status ${response.status}.`);
-    throw new ApiError(
-      message,
-      response.status,
-      !Array.isArray(detail) && typeof detail === 'object'
-        ? detail?.code
-        : undefined,
-    );
-  }
-
-  return response.json() as Promise<RiskOfficerResult>;
+  return postJson(
+    '/ai/risk-officer',
+    payload,
+    signal,
+    'Risk Officer request',
+    'The Risk Officer service could not be reached. Please try again.',
+  );
 }

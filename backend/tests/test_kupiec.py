@@ -105,7 +105,7 @@ def test_rejection_uses_unrounded_p_value_strictly_below_fixed_significance(
     reject: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.risk.kupiec.chi2.sf", lambda statistic, df: p_value)
+    monkeypatch.setattr("scipy.stats.chi2.sf", lambda statistic, df: p_value)
     result = kupiec_unconditional_coverage(
         observations=100, breaches=10, null_breach_probability=0.05
     )

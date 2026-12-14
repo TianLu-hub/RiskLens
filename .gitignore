@@ -11,6 +11,7 @@ backend/.venv/
 # JavaScript
 frontend/node_modules/
 frontend/.next/
+frontend/*.tsbuildinfo
 frontend/.vinext/
 frontend/dist/
 frontend/.wrangler/

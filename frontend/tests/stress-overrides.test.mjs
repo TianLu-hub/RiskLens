@@ -3,11 +3,86 @@ import test from 'node:test';
 import {
   INVALID_OVERRIDE_MESSAGE,
   overrideDrafts,
+  stressResultMatches,
   tickerShockInputs,
   toggleOverride,
 } from '../lib/stress-overrides.ts';
 import { translate } from '../lib/translations.ts';
-import { STRESS_PRESETS } from '../lib/stress-data.ts';
+import { DEMO_STRESS_RESULT, STRESS_PRESETS } from '../lib/stress-data.ts';
+
+const original = {
+  positions: DEMO_STRESS_RESULT.asset_contributions.map(
+    ({ ticker, weight }) => ({
+      ticker,
+      weight,
+    }),
+  ),
+  scenario_name: 'Custom Scenario',
+  portfolio_value: 100_000,
+  market_shock: -0.1,
+  tech_shock: -0.15,
+  rates_shock_bps: 100,
+};
+const overrides = { NVDA: '-30' };
+
+test('stress results follow holdings from the sidebar and recover on restore', () => {
+  for (const positions of [
+    [],
+    original.positions.slice(1),
+    original.positions.map((p) =>
+      p.ticker === 'SPY' ? { ...p, ticker: 'QQQ' } : p,
+    ),
+    original.positions.map((p) => ({
+      ...p,
+      weight: p.ticker === 'TLT' ? 0.25 : p.ticker === 'SPY' ? 0.2 : p.weight,
+    })),
+  ]) {
+    assert.equal(
+      stressResultMatches(
+        DEMO_STRESS_RESULT,
+        { ...original, positions },
+        overrides,
+      ),
+      false,
+    );
+  }
+  const restored = {
+    ...original,
+    positions: [...original.positions].reverse(),
+  };
+  assert.equal(
+    stressResultMatches(DEMO_STRESS_RESULT, restored, overrides),
+    true,
+  );
+});
+
+test('a response for the submitted scenario stays stale after any in-flight edit', () => {
+  const response = structuredClone(DEMO_STRESS_RESULT);
+  for (const change of [
+    { scenario_name: 'Tech Selloff' },
+    { portfolio_value: 10_000 },
+    { market_shock: 0 },
+    { tech_shock: -0.2 },
+    { rates_shock_bps: -100 },
+  ]) {
+    assert.equal(
+      stressResultMatches(response, { ...original, ...change }, overrides),
+      false,
+    );
+  }
+  for (const drafts of [
+    {},
+    { NVDA: '' },
+    { NVDA: '0' },
+    { ...overrides, SPY: '0' },
+  ]) {
+    assert.equal(stressResultMatches(response, original, drafts), false);
+  }
+  assert.equal(
+    stressResultMatches(response, original, { NVDA: '-30.0', QQQ: '-5' }),
+    true,
+  );
+});
 
 test('zero override is serialized, while an unchecked asset inherits factors', () => {
   assert.deepEqual(

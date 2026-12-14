@@ -5,8 +5,6 @@ from __future__ import annotations
 import math
 from numbers import Integral, Real
 
-from scipy.stats import chi2
-
 from app.models.var_backtest import KupiecTestResult, KupiecWarningCode
 
 
@@ -21,6 +19,8 @@ def kupiec_unconditional_coverage(
     The chi-square reference distribution has one degree of freedom. Both too
     few and too many breaches can reject; the survival probability is not doubled.
     """
+
+    from scipy.stats import chi2
 
     if (
         isinstance(observations, bool)

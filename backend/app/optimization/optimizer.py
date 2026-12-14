@@ -7,7 +7,6 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
 
 from app.risk.metrics import TRADING_DAYS
 
@@ -32,6 +31,8 @@ def optimize_weights(
     max_position_weight: float | None,
 ) -> OptimizedWeights:
     """Find a feasible allocation on the simplex, using multiple fixed starts."""
+
+    from scipy.optimize import minimize
 
     observations, count = asset_returns.shape
     if observations < 2 or count == 0 or len(current_weights) != count:

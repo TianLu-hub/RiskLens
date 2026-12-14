@@ -95,12 +95,14 @@ def test_concurrent_insertions_obey_cache_capacity(
 ) -> None:
     barrier = Barrier(4)
 
-    def download(*args, **kwargs):
+    # Synchronize after the Yahoo call, which cannot safely overlap across
+    # batches. The validation and cache writes still run concurrently.
+    def download(tickers, start, end):
         barrier.wait(timeout=5)
-        return raw_prices.copy()
+        return raw_prices.rename(columns={"Adj Close": tickers[0]}), True
 
-    monkeypatch.setattr("app.data.market_data.yf.download", download)
     provider = YahooFinanceProvider(max_cache_entries=2)
+    monkeypatch.setattr(provider, "_download_prices", download)
     with ThreadPoolExecutor(max_workers=4) as executor:
         histories = list(
             executor.map(lambda ticker: fetch(provider, ticker), ["A", "B", "C", "D"])

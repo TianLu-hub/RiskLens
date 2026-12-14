@@ -32,9 +32,9 @@ export function CorrelationHeatmap({
         <Link2 className="size-4 text-primary" />
       </CardHeader>
       <CardContent className="grid gap-4 p-4 lg:grid-cols-[minmax(280px,1fr)_180px]">
-        <div className="overflow-x-auto">
+        <div className="min-w-0 overflow-x-auto">
           <table
-            className="w-full min-w-[310px] table-fixed border-separate border-spacing-1 text-center font-mono text-[12px]"
+            className="w-full table-auto whitespace-nowrap border-separate border-spacing-1 text-center font-mono text-[12px]"
             aria-label={t('Asset correlation matrix')}
           >
             <thead>
@@ -46,7 +46,8 @@ export function CorrelationHeatmap({
                   {tickers.map((ticker) => (
                     <th
                       key={ticker}
-                      className="pb-1 font-medium text-muted-foreground"
+                      scope="col"
+                      className="min-w-12 px-1 pb-1 font-medium text-muted-foreground"
                     >
                       {ticker}
                     </th>
@@ -57,7 +58,10 @@ export function CorrelationHeatmap({
             <tbody>
               {tickers.map((rowTicker, row) => (
                 <tr key={rowTicker}>
-                  <th className="pr-1 text-right font-medium text-muted-foreground">
+                  <th
+                    scope="row"
+                    className="sticky left-0 bg-card pr-1 text-right font-medium text-muted-foreground"
+                  >
                     {rowTicker}
                   </th>
                   {matrix[row].map((value, column) => (

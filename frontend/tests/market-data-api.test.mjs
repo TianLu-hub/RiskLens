@@ -7,14 +7,23 @@ import { translate } from '../lib/translations.ts';
 // Exercise the real client with controlled upstream responses and no network.
 const originalUrl = process.env.NEXT_PUBLIC_API_URL;
 process.env.NEXT_PUBLIC_API_URL = 'https://example.invalid/';
-const source = await readFile(new URL('../lib/api.ts', import.meta.url), 'utf8');
+const source = await readFile(
+  new URL('../lib/api.ts', import.meta.url),
+  'utf8',
+);
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
   },
 });
-const { analyzePortfolio, ApiError } = await import(
+const {
+  analyzePortfolio,
+  ApiError,
+  warmAnalyticsService,
+  optimizePortfolio,
+  backtestPortfolio,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
 );
 if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
@@ -30,7 +39,8 @@ for (const errorCase of [
   {
     status: 503,
     code: 'MARKET_DATA_UNAVAILABLE',
-    message: 'Market data is temporarily unavailable for SPY. Please try again.',
+    message:
+      'Market data is temporarily unavailable for SPY. Please try again.',
     chinese: 'SPY 的行情数据暂时不可用，请稍后重试。',
   },
   {
@@ -58,3 +68,58 @@ for (const errorCase of [
     });
   });
 }
+
+test('warm-up is a single best-effort health GET, never a submission or prerequisite', async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, options });
+    if (url.endsWith('/health')) throw new TypeError('warming up');
+    return Response.json({ source: 'historical' });
+  });
+  await Promise.all([warmAnalyticsService(), warmAnalyticsService()]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://example.invalid/health');
+  assert.equal(calls[0].options.method, 'GET');
+  assert.equal(calls[0].options.body, undefined);
+  assert.equal(calls[0].options.credentials, 'omit');
+  assert.deepEqual(await analyzePortfolio(request), { source: 'historical' });
+  assert.equal(calls.length, 2);
+});
+
+test('analysis preserves validation details and handles null or non-JSON errors', async (t) => {
+  const failures = [
+    Response.json(
+      { detail: [{ msg: 'Invalid weight' }, { msg: 'Invalid rate' }] },
+      { status: 422 },
+    ),
+    Response.json({ detail: null }, { status: 503 }),
+    new Response('Proxy timeout', { status: 504 }),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => failures.shift());
+  await assert.rejects(
+    analyzePortfolio(request),
+    /Invalid weight; Invalid rate/,
+  );
+  for (const status of [503, 504]) {
+    await assert.rejects(analyzePortfolio(request), {
+      status,
+      message: `Analysis failed with status ${status}.`,
+    });
+  }
+});
+
+test('optimization and backtesting retain typed market failures', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(
+      { detail: { code: 'MARKET_DATA_UNAVAILABLE', message: 'Try later' } },
+      { status: 503 },
+    ),
+  );
+  for (const fn of [optimizePortfolio, backtestPortfolio]) {
+    await assert.rejects(fn(request), {
+      status: 503,
+      code: 'MARKET_DATA_UNAVAILABLE',
+      message: 'Try later',
+    });
+  }
+});

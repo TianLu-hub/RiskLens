@@ -7,17 +7,6 @@ import logging
 import os
 from typing import Protocol
 
-from openai import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AuthenticationError,
-    BadRequestError,
-    NotFoundError,
-    OpenAI,
-    PermissionDeniedError,
-    RateLimitError,
-)
 from pydantic import ValidationError
 
 from app.ai.scenario_parser import build_stress_request
@@ -96,6 +85,9 @@ class OpenAIRiskOfficer:
             raise AIConfigurationError(
                 "The AI Risk Officer is not configured. Set OPENAI_API_KEY on the backend."
             )
+        # Keep the optional SDK off the deterministic service startup path.
+        from openai import OpenAI
+
         self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         self.client = OpenAI(api_key=key, timeout=30.0, max_retries=2)
 
@@ -161,6 +153,17 @@ class OpenAIRiskOfficer:
 
 def _classify_provider_error(error: Exception, *, stage: str) -> AIProviderError:
     """Map provider failures to safe diagnostics without exposing secrets or prompts."""
+
+    from openai import (
+        APIConnectionError,
+        APIStatusError,
+        APITimeoutError,
+        AuthenticationError,
+        BadRequestError,
+        NotFoundError,
+        PermissionDeniedError,
+        RateLimitError,
+    )
 
     status = error.status_code if isinstance(error, APIStatusError) else None
     provider_code = error.code if isinstance(error, APIStatusError) else None

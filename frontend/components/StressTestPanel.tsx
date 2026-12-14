@@ -21,6 +21,7 @@ import { runStressTest } from '@/lib/api';
 import { validatePortfolioInput } from '@/lib/portfolio-validation';
 import {
   overrideDrafts,
+  stressResultMatches,
   tickerShockInputs,
   toggleOverride,
   type TickerOverrideDrafts,
@@ -68,8 +69,6 @@ export function StressTestPanel({ positions }: { positions: PositionInput[] }) {
   );
   const [portfolioValue, setPortfolioValue] = useState(100_000);
   const [result, setResult] = useState<StressTestResult>(DEMO_STRESS_RESULT);
-  const [resultMode, setResultMode] = useState<'demo' | 'computed'>('demo');
-  const [inputsChanged, setInputsChanged] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,6 +77,15 @@ export function StressTestPanel({ positions }: { positions: PositionInput[] }) {
     [positions],
   );
   const cleanPositions = portfolioValidation.validPositions;
+  const request = {
+    positions: cleanPositions,
+    portfolio_value: portfolioValue,
+    scenario_name: scenarioName,
+    market_shock: marketPct / 100,
+    tech_shock: techPct / 100,
+    rates_shock_bps: ratesBps,
+  };
+  const inputsChanged = !stressResultMatches(result, request, tickerShocksPct);
   const maxFactorContribution = Math.max(
     ...result.factor_contributions.map((factor) =>
       Math.abs(factor.portfolio_contribution),
@@ -86,7 +94,6 @@ export function StressTestPanel({ positions }: { positions: PositionInput[] }) {
   );
 
   function markChanged() {
-    setInputsChanged(true);
     setActivePreset('custom');
   }
 
@@ -97,7 +104,6 @@ export function StressTestPanel({ positions }: { positions: PositionInput[] }) {
     setTechPct(preset.techPct);
     setRatesBps(preset.ratesBps);
     setTickerShocksPct(overrideDrafts(preset.tickerShocksPct));
-    setInputsChanged(true);
     setError(null);
   }
 
@@ -125,18 +131,9 @@ export function StressTestPanel({ positions }: { positions: PositionInput[] }) {
     setIsLoading(true);
     setError(null);
     try {
-      const nextResult = await runStressTest({
-        positions: cleanPositions,
-        portfolio_value: portfolioValue,
-        scenario_name: scenarioName,
-        market_shock: marketPct / 100,
-        tech_shock: techPct / 100,
-        rates_shock_bps: ratesBps,
-        ticker_shocks: tickerShocks,
-      });
-      setResult(nextResult);
-      setResultMode('computed');
-      setInputsChanged(false);
+      setResult(
+        await runStressTest({ ...request, ticker_shocks: tickerShocks }),
+      );
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -448,9 +445,9 @@ export function StressTestPanel({ positions }: { positions: PositionInput[] }) {
                   </Badge>
                 )}
                 <Badge variant="outline" className="rounded-sm text-[11px]">
-                  {resultMode === 'computed'
-                    ? t('API RESULT')
-                    : t('DEMO SNAPSHOT')}
+                  {result === DEMO_STRESS_RESULT
+                    ? t('DEMO SNAPSHOT')
+                    : t('API RESULT')}
                 </Badge>
               </div>
             </div>

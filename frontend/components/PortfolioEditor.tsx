@@ -2,7 +2,7 @@
 import { useLanguage } from '@/components/LanguageProvider';
 import { useId } from 'react';
 
-import { LoaderCircle, Plus, Scale, Trash2 } from 'lucide-react';
+import { Plus, Scale, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,7 +11,7 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { DEMO_PORTFOLIOS } from '@/lib/demo-data';
-import { validatePortfolioInput } from '@/lib/portfolio-validation';
+import type { validatePortfolioInput } from '@/lib/portfolio-validation';
 import type { DemoPortfolioName, PositionInput } from '@/lib/types';
 
 type Props = {
@@ -19,7 +19,7 @@ type Props = {
   preset: DemoPortfolioName;
   onPresetChange: (preset: DemoPortfolioName) => void;
   onChange: (positions: PositionInput[]) => void;
-  onAnalyze: () => void;
+  validation: ReturnType<typeof validatePortfolioInput>;
   isLoading: boolean;
 };
 
@@ -28,12 +28,11 @@ export function PortfolioEditor({
   preset,
   onPresetChange,
   onChange,
-  onAnalyze,
+  validation,
   isLoading,
 }: Props) {
   const { t } = useLanguage();
   const inputId = useId();
-  const validation = validatePortfolioInput(positions);
   const { total, isValid } = validation;
 
   function updatePosition(index: number, patch: Partial<PositionInput>) {
@@ -241,20 +240,6 @@ export function PortfolioEditor({
             </p>
           )}
         </div>
-        <Button
-          className="mt-3 h-10 w-full rounded font-semibold"
-          size="sm"
-          disabled={!isValid || isLoading}
-          onClick={onAnalyze}
-        >
-          {isLoading ? (
-            <>
-              <LoaderCircle className="animate-spin" /> {t('Calculating…')}
-            </>
-          ) : (
-            t('Analyze portfolio')
-          )}
-        </Button>
       </div>
     </div>
   );

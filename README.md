@@ -235,6 +235,8 @@ For a replacement deployment, copy the actual HTTPS URL assigned by Render, veri
 
 Free services sleep after 15 idle minutes and may take about a minute to wake. Memory caches reset on restart; Yahoo can still rate-limit requests. Free hosting has monthly usage limits and is intended for hobby/demo use, not guaranteed availability. See Render's [Blueprint reference](https://render.com/docs/blueprint-spec), [monorepo paths](https://render.com/docs/monorepo-support), and [free service limits](https://render.com/docs/free).
 
+Opening the dashboard sends one best-effort `GET /health` so a sleeping API can start while you edit. It sends no holdings and does not poll. Portfolio analysis runs only on request. After four seconds the dashboard explains the wait. Cancel stops the browser from waiting, and a 100-second timeout releases the controls. Neither action guarantees that a running provider request stops.
+
 ### Check a deployment
 
 On GitHub, open **Actions → Production API check → Run workflow**, select `main`, and run the check. The default checks the published API's health, CORS, and hypothetical stress response. The two optional checkboxes independently enable historical analysis and rolling VaR/Kupiec; both are off by default to avoid unnecessary Yahoo requests. Results appear in the run summary, including failures. This is manual only, requires no API secrets, and does not deploy code. A green result does **not** prove that the latest GitHub commit is running on Render.
@@ -269,6 +271,8 @@ Exit code `0` means the requested checks passed; `1` identifies a failed check; 
 ## Data provenance
 
 Market-history caching is process-local: a 15-minute TTL and a default cap of 128 portfolio/date-range entries. Requests remove expired entries; when full, the least recently used entry is evicted. Cache hits do not extend the original expiry. The entry cap limits retained snapshots, not total process memory or concurrent downloads.
+
+Within a backend process, concurrent misses for the same tickers and date range share one fetch. Each caller receives its own snapshot. Cached reads remain available while Yahoo is busy. Separate downloads are serialized because the pinned yfinance version shares mutable results across calls. A caller can wait up to 10 seconds for a Yahoo request slot or 30 seconds to join an existing fetch before receiving a retryable `503`. These limits do not cap total request time.
 
 Yahoo batch downloads can hide transport errors behind empty ticker columns. RiskLens retries only missing histories once through the exception-reporting ticker endpoint, with a 10-second request timeout and at most five recovery calls. Unexplained empty responses, timeouts, rate limits, and missing timezone metadata return `503` instead of declaring a ticker invalid. Only an explicit Yahoo no-data response is treated as unavailable price history (`422` for analysis, `404` for the history endpoint); malformed ticker syntax is rejected before fetching. These provider responses are not proof that a security does not exist. Failed requests are not cached and never substitute synthetic prices. The retry does not guarantee Yahoo availability, and the timeout applies to individual network requests rather than the whole analysis.
 

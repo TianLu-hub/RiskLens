@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import OrderedDict
+from collections.abc import Iterator
+from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -15,6 +18,12 @@ from pandas.api.types import is_bool_dtype, is_complex_dtype, is_numeric_dtype
 from yfinance.exceptions import YFPricesMissingError
 
 from app.data.provenance import AssetCoverage, MarketDataProvenance
+
+_CacheKey = tuple[tuple[str, ...], str, str]
+_YAHOO_LOCK = Lock()
+_YAHOO_WAIT_SECONDS = 10
+_SHARED_FETCH_WAIT_SECONDS = 30
+_UNAVAILABLE = "Market data is temporarily unavailable. Please try again."
 
 
 class MarketDataError(RuntimeError):
@@ -35,6 +44,21 @@ class MarketDataUnavailableError(MarketDataError):
 
 class InsufficientHistoryError(MarketDataError):
     """Raised when aligned data cannot support reliable analytics."""
+
+
+@contextmanager
+def _yahoo_request() -> Iterator[None]:
+    """Protect yfinance 0.2.65's process-wide results across provider instances.
+
+    download() resets the results map. Even a failed Ticker.history() writes
+    to it. Allow parallel tickers within a batch, but never overlapping calls.
+    """
+    if not _YAHOO_LOCK.acquire(timeout=_YAHOO_WAIT_SECONDS):
+        raise MarketDataUnavailableError(_UNAVAILABLE)
+    try:
+        yield
+    finally:
+        _YAHOO_LOCK.release()
 
 
 @dataclass(frozen=True)
@@ -70,9 +94,10 @@ class YahooFinanceProvider(MarketDataProvider):
             raise ValueError("max_cache_entries must be positive")
         self.cache_ttl = cache_ttl
         self.max_cache_entries = max_cache_entries
-        self._cache: OrderedDict[
-            tuple[tuple[str, ...], str, str], tuple[datetime, PriceHistory]
-        ] = OrderedDict()
+        self._cache: OrderedDict[_CacheKey, tuple[datetime, PriceHistory]] = (
+            OrderedDict()
+        )
+        self._pending: dict[_CacheKey, Future[PriceHistory]] = {}
         self._lock = Lock()
 
     def get_adjusted_prices(
@@ -80,15 +105,47 @@ class YahooFinanceProvider(MarketDataProvider):
     ) -> PriceHistory:
         normalized = sorted({ticker.strip().upper() for ticker in tickers})
         key = (tuple(normalized), start.date().isoformat(), end.date().isoformat())
-        now = datetime.now(UTC)
-
         with self._lock:
-            self._evict_expired(now)
+            self._evict_expired(datetime.now(UTC))
             cached = self._cache.get(key)
             if cached:
                 self._cache.move_to_end(key)
                 return self._copy_history(cached[1], cache_hit=True)
+            owner = key not in self._pending
+            if owner:
+                self._pending[key] = Future()
+            pending = self._pending[key]
 
+        # Concurrent misses share one fetch, including recovery and validation.
+        # Wait outside the cache lock so unrelated cache hits stay responsive.
+        if owner:
+            try:
+                fetched_at, history = self._fetch_history(normalized, start, end)
+                with self._lock:
+                    self._evict_expired(datetime.now(UTC))
+                    self._cache[key] = (fetched_at, history)
+                    while len(self._cache) > self.max_cache_entries:
+                        self._cache.popitem(last=False)
+                pending.set_result(history)
+            except BaseException as exc:
+                pending.set_exception(exc)
+                raise
+            finally:
+                with self._lock:
+                    del self._pending[key]
+        else:
+            try:
+                history = pending.result(timeout=_SHARED_FETCH_WAIT_SECONDS)
+            except TimeoutError as exc:
+                raise MarketDataUnavailableError(_UNAVAILABLE) from exc
+
+        # Serialize copies of shared pandas frames. Only later cache reads are hits.
+        with self._lock:
+            return self._copy_history(history)
+
+    def _fetch_history(
+        self, normalized: list[str], start: datetime, end: datetime
+    ) -> tuple[datetime, PriceHistory]:
         prices, has_adjusted_close = self._download_prices(normalized, start, end)
         fetched_at = datetime.now(UTC)
 
@@ -164,17 +221,7 @@ class YahooFinanceProvider(MarketDataProvider):
                 assets=coverage,
             ),
         )
-        with self._lock:
-            # Other requests may have filled the cache during this download.
-            # Prune and enforce capacity under the same lock as insertion.
-            self._evict_expired(datetime.now(UTC))
-            # DataFrames and lists remain mutable inside a frozen dataclass. Keep
-            # a private snapshot so a caller cannot corrupt subsequent analyses.
-            self._cache[key] = (fetched_at, self._copy_history(result))
-            self._cache.move_to_end(key)
-            while len(self._cache) > self.max_cache_entries:
-                self._cache.popitem(last=False)
-        return self._copy_history(result)
+        return fetched_at, result
 
     def _download_prices(
         self, tickers: list[str], start: datetime, end: datetime
@@ -191,20 +238,19 @@ class YahooFinanceProvider(MarketDataProvider):
             "start": start.date().isoformat(),
             "end": end.date().isoformat(),
         }
-        try:
-            raw = yf.download(
-                tickers,
-                **date_range,
-                auto_adjust=False,
-                progress=False,
-                threads=True,
-                group_by="column",
-                timeout=10,
-            )
-        except Exception as exc:  # yfinance exposes several transport exceptions
-            raise MarketDataUnavailableError(
-                "Market data is temporarily unavailable. Please try again."
-            ) from exc
+        with _yahoo_request():
+            try:
+                raw = yf.download(
+                    tickers,
+                    **date_range,
+                    auto_adjust=False,
+                    progress=False,
+                    threads=True,
+                    group_by="column",
+                    timeout=10,
+                )
+            except Exception as exc:  # yfinance exposes several transport exceptions
+                raise MarketDataUnavailableError(_UNAVAILABLE) from exc
 
         if raw is None or raw.empty:
             prices = pd.DataFrame()
@@ -235,14 +281,15 @@ class YahooFinanceProvider(MarketDataProvider):
 
         for ticker in missing:
             try:
-                raw_retry = yf.Ticker(ticker).history(
-                    **date_range,
-                    period=None,
-                    auto_adjust=False,
-                    actions=False,
-                    timeout=10,
-                    raise_errors=True,
-                )
+                with _yahoo_request():
+                    raw_retry = yf.Ticker(ticker).history(
+                        **date_range,
+                        period=None,
+                        auto_adjust=False,
+                        actions=False,
+                        timeout=10,
+                        raise_errors=True,
+                    )
             except YFPricesMissingError as exc:
                 # This exception also wraps malformed responses/HTTP failures.
                 # Only Yahoo's explicit no-data response supports a no-history
